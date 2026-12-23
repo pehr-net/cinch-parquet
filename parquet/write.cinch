@@ -1,5 +1,8 @@
 -- | A cinch-arrow `Table` written as a Parquet file.
 --
+-- Upstream (upstream.json): apache/parquet-format apache-parquet-format-2.14.0 at 04d56f291,
+-- src/main/thrift/parquet.thrift, Encodings.md, LogicalTypes.md.
+--
 -- Each record batch becomes a row group and each top-level column a column chunk of one
 -- data page (v1): definition levels, RLE-encoded, when the field is nullable, then the
 -- present values PLAIN. The page is compressed with `codec`: 0 none, 1 Snappy, 2 gzip,

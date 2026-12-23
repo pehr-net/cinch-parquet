@@ -4,6 +4,9 @@
 -- picks the fields it needs out of the tree by id, as parquet.thrift numbers
 -- them.
 --
+-- Upstream (upstream.json): apache/parquet-format apache-parquet-format-2.14.0 at 04d56f291,
+-- src/main/thrift/parquet.thrift.
+--
 -- The compact protocol: a struct is a run of fields, each a header byte
 -- (the id's delta from the previous field in the high nibble, or 0 and the id
 -- as a zigzag varint after it; the type in the low nibble) and a value,
