@@ -1,0 +1,12 @@
+cinch-parquet
+Copyright 2026 Pehr Anderson
+
+Licensed under the Apache License, Version 2.0; see LICENSE.
+
+A reader of Apache Parquet files for Cinch, written from the Parquet format specification
+(apache/parquet-format, Apache-2.0) and checked against Apache's parquet-testing files
+(Apache-2.0), which are fetched at a pinned commit and never copied into this repository.
+It decodes into cinch-arrow's array types. Not affiliated with or endorsed by the Apache
+Software Foundation, the Apache Parquet or Apache Arrow projects, or the Cinch project.
+"Apache", "Apache Parquet" and "Apache Arrow" are trademarks of the Apache Software
+Foundation.

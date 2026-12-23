@@ -50,20 +50,32 @@ kids-leaves d ns acc = case ns of
   SCons n rest -> kids-leaves d rest (leaves-at d n acc)
 
 -- Levels ---------------------------------------------------------------------
+--
+-- The loops below take a leaf's level bytes and maxima as arguments rather than the `Leaf`
+-- record, so a value costs no field reads. Entry `i` is a slot of `(e, r)` when its
+-- repetition is at most `r` and its definition at least `e`; with no repetition and `e` 0,
+-- every entry is a slot, the common case of a flat column, which each pass takes apart.
 
 def-at: Leaf -> I64 -> I64
 def-at l i = if eq-i64 l.maxdef 0 then 0 else u8-at l.defs i
 
-rep-at: Leaf -> I64 -> I64
-rep-at l i = if eq-i64 l.maxrep 0 then 0 else u8-at l.reps i
+lv-def: Bytes -> I64 -> I64 -> I64
+lv-def defs md i = if eq-i64 md 0 then 0 else u8-at defs i
 
-is-slot: Leaf -> I64 -> I64 -> I64 -> Bool
-is-slot l e r i = rep-at l i <= r && e <= def-at l i
+lv-slot: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> Bool
+lv-slot defs reps mr e r i = (eq-i64 mr 0 || u8-at reps i <= r) && (e <= 0 || e <= u8-at defs i)
 
-count-slots: Leaf -> I64 -> I64 -> I64 -> I64 -> Nat -> I64
-count-slots l e r i acc k =
+-- | Every entry is a slot of `(e, r)`.
+all-slots: Leaf -> I64 -> Bool
+all-slots l e = eq-i64 l.maxrep 0 && e <= 0
+
+count-slots: Leaf -> I64 -> I64 -> I64
+count-slots l e r = if all-slots l e then l.lcount else count-go l.defs l.reps l.maxrep e r 0 0 (nat-of l.lcount)
+
+count-go: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> Nat -> I64
+count-go defs reps mr e r i acc k =
   if k == 0 then acc
-    else count-slots l e r (wrapping-add-i64 i 1) (if is-slot l e r i then wrapping-add-i64 acc 1 else acc) (k - 1)
+    else count-go defs reps mr e r (wrapping-add-i64 i 1) (if lv-slot defs reps mr e r i then wrapping-add-i64 acc 1 else acc) (k - 1)
 
 -- | Set bit `s` of a bitmap.
 set-bit: Bytes -> I64 -> Unit
@@ -72,43 +84,58 @@ set-bit b s =
   set-u8 b at (bit-or-i64 (u8-at b at) (wrapping-shl-i64 1 (wrapping-i64-to-u32 (bit-and-i64 s 7))))
 
 -- | The validity of the slots `(e, r)`: valid where `def >= nd`. Returns the
--- bitmap and the null count; no bitmap when `nd` is negative (never null).
+-- bitmap and the null count; no bitmap when `nd` is negative (never null) or
+-- every slot is valid.
 validity: Leaf -> I64 -> I64 -> I64 -> I64 -> (Bytes, I64)
 validity l e r nd n =
-  if nd < 0 then (bytes-new 0, 0)
+  if nd < 0 || nd <= 0 && all-slots l e then (bytes-new 0, 0)
     else
       let bits = bytes-new (nat-of (wrapping-shr-i64 (wrapping-add-i64 n 7) 3)) in
-      let valid = valid-bits l e r nd bits 0 0 0 (nat-of l.lcount) in
+      let valid = if all-slots l e then valid-flat l.defs l.maxdef nd bits 0 0 (nat-of l.lcount)
+                  else valid-bits l.defs l.reps l.maxdef l.maxrep e r nd bits 0 0 0 (nat-of l.lcount) in
       if eq-i64 valid n then (bytes-new 0, 0) else (bits, wrapping-sub-i64 n valid)
 
-valid-bits: Leaf -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> I64
-valid-bits l e r nd bits i s valid k =
+-- | A flat column's validity. Eight entries at a time when all eight are defined (one load
+-- of their levels, one byte of bitmap); entry by entry otherwise.
+valid-flat: Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> Nat -> I64
+valid-flat defs md nd bits i valid k =
   if k == 0 then valid
-    else if is-slot l e r i then
-      if nd <= def-at l i then
+    else if eq-i64 (bit-and-i64 i 7) 0 && 8 <= k && eq-i64 md nd && eq-i64 (le64-at defs i) (wrapping-mul-i64 md 72340172838076673) then
+      let _ = set-u8 bits (wrapping-shr-i64 i 3) 255 in
+      valid-flat defs md nd bits (wrapping-add-i64 i 8) (wrapping-add-i64 valid 8) (k - 8)
+    else if nd <= lv-def defs md i then
+      let _ = set-bit bits i in
+      valid-flat defs md nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 valid 1) (k - 1)
+    else valid-flat defs md nd bits (wrapping-add-i64 i 1) valid (k - 1)
+
+valid-bits: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> I64
+valid-bits defs reps md mr e r nd bits i s valid k =
+  if k == 0 then valid
+    else if lv-slot defs reps mr e r i then
+      if nd <= lv-def defs md i then
           let _ = set-bit bits s in
-          valid-bits l e r nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) (wrapping-add-i64 valid 1) (k - 1)
-        else valid-bits l e r nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) valid (k - 1)
-    else valid-bits l e r nd bits (wrapping-add-i64 i 1) s valid (k - 1)
+          valid-bits defs reps md mr e r nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) (wrapping-add-i64 valid 1) (k - 1)
+        else valid-bits defs reps md mr e r nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) valid (k - 1)
+    else valid-bits defs reps md mr e r nd bits (wrapping-add-i64 i 1) s valid (k - 1)
 
 -- | A list's offsets: a slot starts at each entry that is a slot `(e, r)`,
 -- and holds the entries after it that are elements `(e2, r2)`.
 list-offsets: Leaf -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes
 list-offsets l e r e2 r2 n =
   let offs = bytes-new (nat-of (wrapping-mul-i64 4 (wrapping-add-i64 n 1))) in
-  let total = offsets-go l e r e2 r2 offs 0 0 0 (nat-of l.lcount) in
+  let total = offsets-go l.defs l.reps l.maxrep e r e2 r2 offs 0 0 0 (nat-of l.lcount) in
   let _ = set-le32 offs (wrapping-mul-i64 4 n) total in
   offs
 
-offsets-go: Leaf -> I64 -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> I64
-offsets-go l e r e2 r2 offs i s elems k =
+offsets-go: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> I64
+offsets-go defs reps mr e r e2 r2 offs i o elems k =
   if k == 0 then elems
     else
-      let starts = is-slot l e r i in
-      let _ = if starts then set-le32 offs (wrapping-mul-i64 4 s) elems else () in
-      let s2 = if starts then wrapping-add-i64 s 1 else s in
-      let elems2 = if is-slot l e2 r2 i then wrapping-add-i64 elems 1 else elems in
-      offsets-go l e r e2 r2 offs (wrapping-add-i64 i 1) s2 elems2 (k - 1)
+      let starts = lv-slot defs reps mr e r i in
+      let _ = if starts then set-le32 offs o elems else () in
+      let o2 = if starts then wrapping-add-i64 o 4 else o in
+      let elems2 = if lv-slot defs reps mr e2 r2 i then wrapping-add-i64 elems 1 else elems in
+      offsets-go defs reps mr e r e2 r2 offs (wrapping-add-i64 i 1) o2 elems2 (k - 1)
 
 -- Arrays ---------------------------------------------------------------------
 
@@ -135,7 +162,7 @@ array-of d leaves n e r =
       case leaf-of leaves (first-leaf n) of
         Err x -> Err x
         Ok l ->
-          let count = count-slots l e r 0 0 (nat-of l.lcount) in
+          let count = count-slots l e r in
           case value-of (d - 1) leaves n n.sdef n.srep -1 of
             Err x -> Err x
             Ok elem -> Ok (make (node-type n) count (bytes-new 0, 0) (list-offsets l e r n.sdef n.srep count) (bytes-new 0) [elem])
@@ -159,7 +186,7 @@ value-of d leaves n e r nd =
     else case leaf-of leaves (first-leaf n) of
       Err x -> Err x
       Ok l ->
-        let count = count-slots l e r 0 0 (nat-of l.lcount) in
+        let count = count-slots l e r in
         let valid = validity l e r nd count in
         let kind = own-type n in
         if 0 <= n.leaf then leaf-array l n.el kind e r count valid
@@ -168,7 +195,7 @@ value-of d leaves n e r nd =
               Err x -> Err x
               Ok kids ->
                 let entries = element-type kind in
-                let elems = count-slots l kv.sdef kv.srep 0 0 (nat-of l.lcount) in
+                let elems = count-slots l kv.sdef kv.srep in
                 Ok (make kind count valid (list-offsets l e r kv.sdef kv.srep count) (bytes-new 0)
                   [make entries elems (bytes-new 0, 0) (bytes-new 0) (bytes-new 0) kids])
             _ -> Err "map group without its key_value child")
@@ -218,23 +245,23 @@ leaf-array l el kind e r count valid =
   if is-null-type kind then Ok (ArrowArray { kind = TNull, len = count, nulls = count, validity = empty (), offsets = empty (),
                                               values = empty (), sizes = empty (), variadic = Nil, children = ArraysEnd, dict = NoDict })
     else if eq-i64 l.width 0 then
-      let offs = bytes-new (nat-of (wrapping-mul-i64 4 (wrapping-add-i64 count 1))) in
-      let _ = string-offsets l e r offs 0 0 0 (nat-of l.lcount) in
       case kind of
         TDecimal bits _ _ ->
           let c = conv-of l kind in
           let out = bytes-new (nat-of (wrapping-mul-i64 count c.ow)) in
-          let _ = spread l e r c out 0 0 0 (nat-of l.lcount) in
+          let _ = spread l e r c out in
           Ok (make kind count valid (bytes-new 0) out Nil)
-        _ -> Ok (make kind count valid offs l.data Nil)
+        _ ->
+          let offs = if all-slots l e && eq-i64 l.lcount l.nv then l.offs else string-offsets l e r count in
+          Ok (make kind count valid offs l.data Nil)
     else
       let c = conv-of l kind in
-      let dense = eq-i64 l.maxrep 0 && eq-i64 l.maxdef 0 && eq-i64 c.mode 0 && eq-i64 c.ow l.width in
+      let dense = all-slots l e && eq-i64 l.lcount l.nv && eq-i64 c.mode 0 && eq-i64 c.ow l.width in
       if dense then Ok (make kind count valid (bytes-new 0) l.vals Nil)
         else
           let size = if eq-i64 c.mode 5 then wrapping-shr-i64 (wrapping-add-i64 count 7) 3 else wrapping-mul-i64 count c.ow in
           let out = bytes-new (nat-of size) in
-          let _ = spread l e r c out 0 0 0 (nat-of l.lcount) in
+          let _ = spread l e r c out in
           Ok (make kind count valid (bytes-new 0) out Nil)
 
 is-null-type: ArrowType -> Bool
@@ -243,25 +270,67 @@ is-null-type t = case t of
   _ -> False
 
 -- | Byte-array offsets: slot `s` ends where value `k` ends, a null adding nothing.
-string-offsets: Leaf -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
-string-offsets l e r offs i s v k =
-  if k == 0 then ()
-    else if is-slot l e r i then
-      let v2 = if eq-i64 (def-at l i) l.maxdef then wrapping-add-i64 v 1 else v in
-      let _ = set-le32 offs (wrapping-mul-i64 4 (wrapping-add-i64 s 1)) (le32-at l.offs (wrapping-mul-i64 4 v2)) in
-      string-offsets l e r offs (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) v2 (k - 1)
-    else string-offsets l e r offs (wrapping-add-i64 i 1) s v (k - 1)
+string-offsets: Leaf -> I64 -> I64 -> I64 -> Bytes
+string-offsets l e r count =
+  let offs = bytes-new (nat-of (wrapping-mul-i64 4 (wrapping-add-i64 count 1))) in
+  let _ = offsets-of l.defs l.reps l.maxdef l.maxrep e r l.offs offs 0 4 0 (nat-of l.lcount) in
+  offs
 
--- | Each present value into its slot of `out`, converted.
-spread: Leaf -> I64 -> I64 -> Conv -> Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
-spread l e r c out i s v k =
+offsets-of: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> Bytes -> Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
+offsets-of defs reps md mr e r loffs offs i o v k =
   if k == 0 then ()
-    else if is-slot l e r i then
+    else if lv-slot defs reps mr e r i then
+      let v2 = if eq-i64 (lv-def defs md i) md then wrapping-add-i64 v 4 else v in
+      let _ = set-le32 offs o (le32-at loffs v2) in
+      offsets-of defs reps md mr e r loffs offs (wrapping-add-i64 i 1) (wrapping-add-i64 o 4) v2 (k - 1)
+    else offsets-of defs reps md mr e r loffs offs (wrapping-add-i64 i 1) o v (k - 1)
+
+-- | Each present value into its slot of `out`, converted. Plain words of 4 and 8 bytes move
+-- in their own loops; every other conversion goes value by value through `put`.
+spread: Leaf -> I64 -> I64 -> Conv -> Bytes -> Unit
+spread l e r c out =
+  if eq-i64 c.mode 0 && eq-i64 c.ow l.width && all-slots l e then
+      spread-flat l.defs l.maxdef c.ow l.vals out 0 0 0 (nat-of l.lcount)
+    else if eq-i64 c.mode 0 && eq-i64 c.ow l.width && (eq-i64 c.ow 4 || eq-i64 c.ow 8) then
+      spread-words l.defs l.reps l.maxdef l.maxrep e r c.ow l.vals out 0 0 0 (nat-of l.lcount)
+    else spread-go l e r c out 0 0 0 (nat-of l.lcount)
+
+spread-words: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes -> Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
+spread-words defs reps md mr e r w vals out i o v k =
+  if k == 0 then ()
+    else if lv-slot defs reps mr e r i then
+      if eq-i64 (lv-def defs md i) md then
+          let _ = if eq-i64 w 4 then set-le32 out o (le32-at vals v) else set-le64 out o (le64-at vals v) in
+          spread-words defs reps md mr e r w vals out (wrapping-add-i64 i 1) (wrapping-add-i64 o w) (wrapping-add-i64 v w) (k - 1)
+        else spread-words defs reps md mr e r w vals out (wrapping-add-i64 i 1) (wrapping-add-i64 o w) v (k - 1)
+    else spread-words defs reps md mr e r w vals out (wrapping-add-i64 i 1) o v (k - 1)
+
+-- | A flat column's values into their slots: eight at a time, one copy, where all eight
+-- are present; one at a time otherwise.
+spread-flat: Bytes -> I64 -> I64 -> Bytes -> Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
+spread-flat defs md w vals out i o v k =
+  if k == 0 then ()
+    else if 8 <= k && eq-i64 (le64-at defs i) (wrapping-mul-i64 md 72340172838076673) then
+      let size = wrapping-shl-i64 w 3 in
+      let _ = copy-into out o vals v size in
+      spread-flat defs md w vals out (wrapping-add-i64 i 8) (wrapping-add-i64 o size) (wrapping-add-i64 v size) (k - 8)
+    else if eq-i64 (lv-def defs md i) md then
+      let _ = copy-into out o vals v w in
+      spread-flat defs md w vals out (wrapping-add-i64 i 1) (wrapping-add-i64 o w) (wrapping-add-i64 v w) (k - 1)
+    else spread-flat defs md w vals out (wrapping-add-i64 i 1) (wrapping-add-i64 o w) v (k - 1)
+
+nat-to-i64-or: Nat -> I64
+nat-to-i64-or k = if k <= 4611686018427387903 then nat-to-i64 k else 0
+
+spread-go: Leaf -> I64 -> I64 -> Conv -> Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
+spread-go l e r c out i s v k =
+  if k == 0 then ()
+    else if lv-slot l.defs l.reps l.maxrep e r i then
       if eq-i64 (def-at l i) l.maxdef then
           let _ = put l c out s v in
-          spread l e r c out (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) (wrapping-add-i64 v 1) (k - 1)
-        else spread l e r c out (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) v (k - 1)
-    else spread l e r c out (wrapping-add-i64 i 1) s v (k - 1)
+          spread-go l e r c out (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) (wrapping-add-i64 v 1) (k - 1)
+        else spread-go l e r c out (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) v (k - 1)
+    else spread-go l e r c out (wrapping-add-i64 i 1) s v (k - 1)
 
 -- | Value `v` of the leaf into slot `s` of `out`.
 put: Leaf -> Conv -> Bytes -> I64 -> I64 -> Unit

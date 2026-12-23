@@ -1,0 +1,137 @@
+-- | cinch-parquet against the libraries it competes with, in one process: the Rust `parquet`
+-- crate's Arrow reader and pyarrow, through CPython embedded by `competitors/`, a C-ABI
+-- library this program links. Built on Stage 3 and run by `python3 infra/run.py --compare`.
+-- The pattern is cinch-flatbuffers' compare.cinch.
+--
+--   compare NAME PATH [NAME PATH ...]
+--
+-- Each file is read into memory once, before the rounds; every library reads those bytes.
+-- Two workloads per file, each a call per library per round, timed by the runtime's
+-- monotonic clock around that one call, so no library pays process start-up:
+--
+--   read:NAME   the file read into an Arrow table, one record batch per row group. The
+--               answer adds, over every batch and top-level column, its length less its
+--               nulls. pyarrow too, through `ParquetFile.read`, single-threaded.
+--   pages:NAME  every page of every column chunk decompressed and nothing decoded
+--               (bench/pages); the answer is the bytes the pages make. pyarrow has no
+--               page-level API, so only this library and the crate run it.
+--
+-- Prints one line per workload, library and round: workload, library, nanoseconds, answer.
+-- The rounds interleave the libraries and files, so a disturbance on the machine reaches all.
+--
+-- Exit status: 0 done; 2 a file could not be read; 3 pyarrow could not be imported; 64 a bad
+-- command line. A library that fails prints its answer as the most negative I64.
+
+import arrow/array
+import bench/pages
+import data/bytes
+import data/core
+import data/list
+import data/option
+import data/result
+import data/string
+import effect/process
+import parquet/load
+import parquet/read
+
+foreign import ccall "cinch_clock_monotonic_ns" now-ns: [IO] I64
+foreign import ccall "cmp_parquet_rs_read" raw-rs-read: I64 -> I64 -> [IO] I64
+foreign import ccall "cmp_parquet_rs_pages" raw-rs-pages: I64 -> I64 -> [IO] I64
+foreign import ccall "cmp_python_start" python-start: [IO] I64
+foreign import ccall "cmp_parquet_py_read" raw-py-read: I64 -> I64 -> [IO] I64
+
+-- | The rounds run: the first warms the caches and the libraries' code.
+rounds-wanted: Nat
+rounds-wanted = 21
+
+failed: I64
+failed = wrapping-sub-i64 (wrapping-sub-i64 0 9223372036854775807) 1
+
+say: String -> [IO] Unit
+say s = ioWrite (string-to-bytes (string-concat s "\n"))
+
+-- | Over every batch and column, its length less its nulls.
+present: List Batch -> I64 -> I64
+present bs acc = case bs of
+  Nil -> acc
+  Cons b rest -> present rest (foldr (\a s -> wrapping-add-i64 s (wrapping-sub-i64 a.len a.nulls)) acc b.columns)
+
+cinch-read: Bytes -> I64
+cinch-read file = case read-parquet file of
+  Err _ -> failed
+  Ok t -> present t.batches 0
+
+-- | The foreign sides. One function per foreign import: Stage 3 calls one only where it is
+-- named, with every argument. The file's length is read after the call, so its bytes outlive it.
+rs-read: Bytes -> [IO] I64
+rs-read f = do
+  r <- raw-rs-read (bytes-data f) (bytes-len-i64 f)
+  if 0 <= bytes-len-i64 f then r else failed
+
+rs-pages: Bytes -> [IO] I64
+rs-pages f = do
+  r <- raw-rs-pages (bytes-data f) (bytes-len-i64 f)
+  if 0 <= bytes-len-i64 f then r else failed
+
+py-read: Bytes -> [IO] I64
+py-read f = do
+  r <- raw-py-read (bytes-data f) (bytes-len-i64 f)
+  if 0 <= bytes-len-i64 f then r else failed
+
+one: String -> String -> Bytes -> [IO] I64
+one workload name f =
+  if workload == "read" then
+    (if name == "cinch-parquet" then cinch-read f
+      else if name == "parquet-rs" then rs-read f
+      else py-read f)
+  else (if name == "cinch-parquet" then decompress-file f else rs-pages f)
+
+timed: String -> String -> String -> Bytes -> [IO] Unit
+timed workload label name f = do
+  t0 <- now-ns
+  s <- one workload name f
+  t1 <- now-ns
+  say (foldr string-concat "" [workload, ":", label, " ", name, " ", string-from-i64 (wrapping-sub-i64 t1 t0), " ", string-from-i64 s])
+
+files: List (String, Bytes) -> [IO] Unit
+files fs = case fs of
+  Nil -> ()
+  Cons (label, f) rest -> do
+    _ <- timed "read" label "cinch-parquet" f
+    _ <- timed "read" label "parquet-rs" f
+    _ <- timed "read" label "pyarrow" f
+    _ <- timed "pages" label "cinch-parquet" f
+    _ <- timed "pages" label "parquet-rs" f
+    files rest
+
+rounds: Nat -> List (String, Bytes) -> [IO] Int
+rounds k fs =
+  if k == 0 then 0
+    else do
+      _ <- files fs
+      rounds (k - 1) fs
+
+-- | Each NAME PATH pair's file, read whole; None when a pair is incomplete or a file unread.
+load: List String -> List (String, Bytes) -> [IO] Option (List (String, Bytes))
+load words acc = case words of
+  Nil -> Some (reverse acc)
+  Cons label rest -> case rest of
+    Nil -> None
+    Cons path more -> do
+      got <- slurp path
+      case got of
+        None -> None
+        Some f -> load more (Cons (label, f) acc)
+
+main: [IO] Int
+main = do
+  words <- process-args
+  case words of
+    Ok ws -> do
+      got <- load ws Nil
+      case got of
+        None -> 2
+        Some fs -> do
+          started <- python-start
+          if eq-i64 started 0 then rounds rounds-wanted fs else 3
+    _ -> 64

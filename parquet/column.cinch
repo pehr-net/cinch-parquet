@@ -285,14 +285,43 @@ push-value acc src s len j =
   if eq-i64 (bytes-len-i64 buf) (bytes-len-i64 acc.adata) then acc
     else Acc { st = acc.st, adefs = acc.adefs, areps = acc.areps, avals = acc.avals, aoffs = acc.aoffs, adata = buf }
 
+-- | PLAIN byte arrays: one pass checks every length and adds them up, so the data grows
+-- once; a second copies the values and writes their offsets.
 plain-strings: Acc -> Bytes -> I64 -> I64 -> I64 -> I64 -> Nat -> Result String Acc
 plain-strings acc body p end j count k =
-  if k == 0 then advance acc count
+  let total = plain-total body p end 0 k in
+  if total < 0 then Err "PLAIN byte array outside the page"
+    else
+      let used = nd acc in
+      let buf = grow acc.adata used (wrapping-add-i64 used total) in
+      let o = wrapping-mul-i64 4 (wrapping-add-i64 (nvals acc) 1) in
+      let fin = plain-copy buf used body p acc.aoffs o k in
+      let _ = set-le64 acc.st 16 fin in
+      advance (with-data acc buf) count
+
+plain-total: Bytes -> I64 -> I64 -> I64 -> Nat -> I64
+plain-total body p end acc k =
+  if k == 0 then acc
     else
       let len = le32-at body p in
       let s = wrapping-add-i64 p 4 in
-      if wrapping-sub-i64 end p < 4 || wrapping-sub-i64 end s < len then Err "PLAIN byte array outside the page"
-        else plain-strings (push-value acc body s len j) body (wrapping-add-i64 s len) end (wrapping-add-i64 j 1) count (k - 1)
+      if wrapping-sub-i64 end p < 4 || wrapping-sub-i64 end s < len then -1
+        else plain-total body (wrapping-add-i64 s len) end (wrapping-add-i64 acc len) (k - 1)
+
+plain-copy: Bytes -> I64 -> Bytes -> I64 -> Bytes -> I64 -> Nat -> I64
+plain-copy buf pos body p offs o k =
+  if k == 0 then pos
+    else
+      let len = le32-at body p in
+      let next = wrapping-add-i64 pos len in
+      let _ = copy-short buf pos body (wrapping-add-i64 p 4) len in
+      let _ = set-le32 offs o next in
+      plain-copy buf next body (wrapping-add-i64 (wrapping-add-i64 p 4) len) offs (wrapping-add-i64 o 4) (k - 1)
+
+with-data: Acc -> Bytes -> Acc
+with-data acc buf =
+  if eq-i64 (bytes-len-i64 buf) (bytes-len-i64 acc.adata) then acc
+    else Acc { st = acc.st, adefs = acc.adefs, areps = acc.areps, avals = acc.avals, aoffs = acc.aoffs, adata = buf }
 
 dictionary: Acc -> I64 -> Acc -> Bytes -> I64 -> I64 -> I64 -> Result String Acc
 dictionary acc w d body p end count =
@@ -307,24 +336,79 @@ dictionary acc w d body p end count =
 
 gather-fixed: Bytes -> I64 -> I64 -> Bytes -> I64 -> Bytes -> I64 -> Nat -> Bool
 gather-fixed out at w dv dn idx j k =
+  if eq-i64 w 4 then gather-le32 out (wrapping-mul-i64 at 4) dv dn idx 0 k
+    else if eq-i64 w 8 then gather-le64 out (wrapping-mul-i64 at 8) dv dn idx 0 k
+    else gather-any out at w dv dn idx j k
+
+-- | Dictionary entries of 4 and 8 bytes move as one word each; other widths are copied.
+gather-le32: Bytes -> I64 -> Bytes -> I64 -> Bytes -> I64 -> Nat -> Bool
+gather-le32 out o dv dn idx q k =
+  if k == 0 then True
+    else
+      let i = le32-at idx q in
+      if dn <= i then False
+        else
+          let _ = set-le32 out o (le32-at dv (wrapping-mul-i64 i 4)) in
+          gather-le32 out (wrapping-add-i64 o 4) dv dn idx (wrapping-add-i64 q 4) (k - 1)
+
+gather-le64: Bytes -> I64 -> Bytes -> I64 -> Bytes -> I64 -> Nat -> Bool
+gather-le64 out o dv dn idx q k =
+  if k == 0 then True
+    else
+      let ni = bytes-len-i64 idx in
+      let i = if 0 <= q && q <= wrapping-sub-i64 ni 4 then u32-to-i64 (bytes-load-le32-at idx q) else dn in
+      let at = wrapping-mul-i64 i 8 in
+      let nd = bytes-len-i64 dv in
+      let no = bytes-len-i64 out in
+      if dn <= i || at < 0 || wrapping-sub-i64 nd 8 < at || o < 0 || wrapping-sub-i64 no 8 < o then False
+        else
+          let _ = bytes-store-le64-at out o (bytes-load-le64-at dv at) in
+          gather-le64 out (wrapping-add-i64 o 8) dv dn idx (wrapping-add-i64 q 4) (k - 1)
+
+gather-any: Bytes -> I64 -> I64 -> Bytes -> I64 -> Bytes -> I64 -> Nat -> Bool
+gather-any out at w dv dn idx j k =
   if k == 0 then True
     else
       let i = le32-at idx (wrapping-mul-i64 4 j) in
       if dn <= i then False
         else if copy-into out (wrapping-mul-i64 (wrapping-add-i64 at j) w) dv (wrapping-mul-i64 i w) w then
-          gather-fixed out at w dv dn idx (wrapping-add-i64 j 1) (k - 1)
+          gather-any out at w dv dn idx (wrapping-add-i64 j 1) (k - 1)
         else False
 
+-- | Byte-array dictionary entries, in two passes as `plain-strings`.
 gather-strings: Acc -> Acc -> I64 -> Bytes -> I64 -> I64 -> Nat -> Result String Acc
 gather-strings acc d dn idx j count k =
-  if k == 0 then advance acc count
+  let total = gather-total d.aoffs dn idx 0 0 k in
+  if total < 0 then Err "dictionary index out of range"
     else
-      let i = le32-at idx (wrapping-mul-i64 4 j) in
-      if dn <= i then Err "dictionary index out of range"
+      let used = nd acc in
+      let buf = grow acc.adata used (wrapping-add-i64 used total) in
+      let o = wrapping-mul-i64 4 (wrapping-add-i64 (nvals acc) 1) in
+      let fin = gather-copy buf used d.aoffs d.adata idx acc.aoffs o 0 k in
+      let _ = set-le64 acc.st 16 fin in
+      advance (with-data acc buf) count
+
+gather-total: Bytes -> I64 -> Bytes -> I64 -> I64 -> Nat -> I64
+gather-total doffs dn idx q acc k =
+  if k == 0 then acc
+    else
+      let i = le32-at idx q in
+      if dn <= i then -1
         else
-          let s = le32-at d.aoffs (wrapping-mul-i64 4 i) in
-          let e = le32-at d.aoffs (wrapping-mul-i64 4 (wrapping-add-i64 i 1)) in
-          gather-strings (push-value acc d.adata s (wrapping-sub-i64 e s) j) d dn idx (wrapping-add-i64 j 1) count (k - 1)
+          let len = wrapping-sub-i64 (le32-at doffs (wrapping-mul-i64 4 (wrapping-add-i64 i 1))) (le32-at doffs (wrapping-mul-i64 4 i)) in
+          gather-total doffs dn idx (wrapping-add-i64 q 4) (wrapping-add-i64 acc len) (k - 1)
+
+gather-copy: Bytes -> I64 -> Bytes -> Bytes -> Bytes -> Bytes -> I64 -> I64 -> Nat -> I64
+gather-copy buf pos doffs ddata idx offs o q k =
+  if k == 0 then pos
+    else
+      let i = le32-at idx q in
+      let st = le32-at doffs (wrapping-mul-i64 4 i) in
+      let len = wrapping-sub-i64 (le32-at doffs (wrapping-mul-i64 4 (wrapping-add-i64 i 1))) st in
+      let next = wrapping-add-i64 pos len in
+      let _ = copy-short buf pos ddata st len in
+      let _ = set-le32 offs o next in
+      gather-copy buf next doffs ddata idx offs (wrapping-add-i64 o 4) (wrapping-add-i64 q 4) (k - 1)
 
 -- | DELTA_LENGTH_BYTE_ARRAY: the lengths, DELTA_BINARY_PACKED, then the bytes.
 delta-length: Acc -> Bytes -> I64 -> I64 -> I64 -> Result String Acc

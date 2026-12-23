@@ -12,7 +12,7 @@ import data/core
 import data/machine
 import data/nat
 
-export nat-of, u8-at, le16-at, le32-at, le64-at, set-u8, set-le32, set-le64, copy-into, slice, grow
+export nat-of, u8-at, le16-at, le32-at, le64-at, set-u8, set-le32, set-le64, copy-into, copy-short, slice, grow
 
 -- | `x` as a `Nat`; a negative `x` is 0.
 nat-of: I64 -> Nat
@@ -24,46 +24,35 @@ u8-at b i = if 0 <= i && i < bytes-len-i64 b then u8-to-i64 (bytes-get-u8-at b i
 le16-at: Bytes -> I64 -> I64
 le16-at b i = bit-or-i64 (u8-at b i) (wrapping-shl-i64 (u8-at b (wrapping-add-i64 i 1)) 8)
 
+-- Each word load and store is one bound in plain `I64` compares: `bytes-len-i64` is never
+-- negative, so `n - 4` cannot wrap, and the checker reads `wrapping-sub-i64 n 4` as exactly
+-- that, which the load takes as its bound (cinch-flatbuffers' `load-u32`, on the patched
+-- Stage 3). Outside the bytes, a load gives 0 and a store does nothing.
+
 -- | The unsigned little-endian 32-bit word at `j`.
 le32-at: Bytes -> I64 -> I64
 le32-at b j =
-  let n = bytes-len b in
-  if 0 <= j && 4 <= n then
-      let lim-n = n - 4 in
-      let lim = nat-to-i64 lim-n in
-      if j <= lim then u32-to-i64 (bytes-load-le32-at b j) else 0
-    else 0
+  let n = bytes-len-i64 b in
+  if 0 <= j && j <= wrapping-sub-i64 n 4 then u32-to-i64 (bytes-load-le32-at b j) else 0
 
 -- | The little-endian 64-bit word at `j`, as its bits.
 le64-at: Bytes -> I64 -> I64
 le64-at b j =
-  let n = bytes-len b in
-  if 0 <= j && 8 <= n then
-      let lim-n = n - 8 in
-      let lim = nat-to-i64 lim-n in
-      if j <= lim then wrapping-u64-to-i64 (bytes-load-le64-at b j) else 0
-    else 0
+  let n = bytes-len-i64 b in
+  if 0 <= j && j <= wrapping-sub-i64 n 8 then wrapping-u64-to-i64 (bytes-load-le64-at b j) else 0
 
 set-u8: Bytes -> I64 -> I64 -> Unit
 set-u8 b i v = if 0 <= i && i < bytes-len-i64 b then bytes-set-u8-at b i (wrapping-i64-to-u8 v) else ()
 
 set-le32: Bytes -> I64 -> I64 -> Unit
 set-le32 b j v =
-  let n = bytes-len b in
-  if 0 <= j && 4 <= n then
-      let lim-n = n - 4 in
-      let lim = nat-to-i64 lim-n in
-      if j <= lim then bytes-store-le32-at b j (wrapping-i64-to-u32 v) else ()
-    else ()
+  let n = bytes-len-i64 b in
+  if 0 <= j && j <= wrapping-sub-i64 n 4 then bytes-store-le32-at b j (wrapping-i64-to-u32 v) else ()
 
 set-le64: Bytes -> I64 -> I64 -> Unit
 set-le64 b j v =
-  let n = bytes-len b in
-  if 0 <= j && 8 <= n then
-      let lim-n = n - 8 in
-      let lim = nat-to-i64 lim-n in
-      if j <= lim then bytes-store-le64-at b j (wrapping-i64-to-u64 v) else ()
-    else ()
+  let n = bytes-len-i64 b in
+  if 0 <= j && j <= wrapping-sub-i64 n 8 then bytes-store-le64-at b j (wrapping-i64-to-u64 v) else ()
 
 -- | Copy `n` bytes from `src` at `si` to `dst` at `di`; False, and nothing
 -- copied, when either range falls outside its bytes.
@@ -78,6 +67,21 @@ copy-into dst di src si n =
           True
         else False
     else False
+
+-- | `copy-into` for the short values byte arrays mostly hold: up to 16 bytes move as two
+-- word loads and stores, when 16 bytes fit at both ends. The stores may write past `n`,
+-- into bytes the caller writes next or never reads.
+copy-short: Bytes -> I64 -> Bytes -> I64 -> I64 -> Bool
+copy-short dst di src si n =
+  let nd = bytes-len-i64 dst in
+  let ns = bytes-len-i64 src in
+  if 0 <= n && n <= 16 && 0 <= di && di <= wrapping-sub-i64 nd 16 && 0 <= si && si <= wrapping-sub-i64 ns 16 then
+      let d8 = wrapping-add-i64 di 8 in
+      let s8 = wrapping-add-i64 si 8 in
+      let _ = bytes-store-le64-at dst di (bytes-load-le64-at src si) in
+      let _ = if 8 < n && 0 <= d8 && 0 <= s8 && d8 <= wrapping-sub-i64 nd 8 && s8 <= wrapping-sub-i64 ns 8 then bytes-store-le64-at dst d8 (bytes-load-le64-at src s8) else () in
+      True
+    else copy-into dst di src si n
 
 -- | A copy of `len` bytes of `b` from `start`; empty when they fall outside it.
 slice: Bytes -> I64 -> I64 -> Bytes

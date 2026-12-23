@@ -1,0 +1,63 @@
+-- | Decompression alone, for the benches: every page of every column chunk of
+-- a file decompressed and nothing decoded, the work the reader does before it
+-- reads a level or a value. The answer is the bytes the pages decompress to,
+-- the sum of their headers' uncompressed sizes, which the parquet crate's page
+-- reader gives too (a data page v2's levels counted as stored, as both store
+-- them uncompressed).
+
+import data/bytes
+import data/core
+import data/list
+import data/option
+import parquet/bytes
+import parquet/codec
+import parquet/column
+import parquet/meta
+
+export decompress-file
+
+failed: I64
+failed = wrapping-sub-i64 (wrapping-sub-i64 0 9223372036854775807) 1
+
+-- | Every page of the file decompressed; the bytes they make, or `failed`.
+decompress-file: Bytes -> I64
+decompress-file file = case file-meta file of
+  None -> failed
+  Some m -> groups file m.row-groups 0
+
+groups: Bytes -> List RowGroup -> I64 -> I64
+groups file rgs acc = case rgs of
+  Nil -> acc
+  Cons rg rest ->
+    let got = chunks file rg.columns acc in
+    if eq-i64 got failed then failed else groups file rest got
+
+chunks: Bytes -> List ColMeta -> I64 -> I64
+chunks file cms acc = case cms of
+  Nil -> acc
+  Cons cm rest ->
+    let got = pages file cm.codec (chunk-pages file cm) acc in
+    if eq-i64 got failed then failed else chunks file rest got
+
+pages: Bytes -> I64 -> List (PageHeader, I64) -> I64 -> I64
+pages file codec ps acc = case ps of
+  Nil -> acc
+  Cons (h, at) rest ->
+    if eq-i64 h.page-type 1 then pages file codec rest acc
+      else if eq-i64 (page file codec h at) 0 then pages file codec rest (wrapping-add-i64 acc h.usize)
+      else failed
+
+-- | 0 when the page at `at` decompresses to its stated size, 1 when not.
+page: Bytes -> I64 -> PageHeader -> I64 -> I64
+page file codec h at =
+  if eq-i64 h.page-type 3 then
+    let lv = wrapping-add-i64 h.rep-len h.def-len in
+    let size = wrapping-sub-i64 h.usize lv in
+    if not h.v2-compressed || size <= 0 then 0
+      else sized (decompress codec (slice file (wrapping-add-i64 at lv) (wrapping-sub-i64 h.csize lv)) size) size
+    else sized (decompress codec (slice file at h.csize) h.usize) h.usize
+
+sized: Option Bytes -> I64 -> I64
+sized got n = case got of
+  Some b -> if eq-i64 (bytes-len-i64 b) n then 0 else 1
+  None -> 1

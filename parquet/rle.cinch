@@ -77,22 +77,111 @@ unpack-bits-wide src base bw j =
 
 -- | `k` values of `bw` bits packed from byte `base` into slots `s`, `s+1`, ...
 unpack-bits: Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Unit
-unpack-bits src base bw dst s w k = unpack-bits-go src base bw (mask-of bw) dst s w 0 (nat-of k)
+unpack-bits src base bw dst s w k =
+  if 0 < bw && bw <= 8 && (eq-i64 w 1 || eq-i64 w 4) then
+      -- Eight values of at most 8 bits are `bw` bytes: one load holds them all.
+      let groups = wrapping-shr-i64 k 3 in
+      let done = wrapping-shl-i64 groups 3 in
+      let mask = mask-of bw in
+      let _ = if eq-i64 w 1 then eights-u8 src base bw mask dst s (nat-of groups)
+              else eights-u32 src base bw mask dst (wrapping-mul-i64 s 4) (nat-of groups) in
+      unpack-rest src (wrapping-add-i64 base (wrapping-mul-i64 groups bw)) bw dst (wrapping-add-i64 s done) w (wrapping-sub-i64 k done)
+    else unpack-rest src base bw dst s w k
 
-unpack-bits-go: Bytes -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
-unpack-bits-go src base bw mask dst s w j k =
+unpack-rest: Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Unit
+unpack-rest src base bw dst s w k =
+  if eq-i64 w 1 then unpack-u8 src base bw (mask-of bw) dst s 0 (nat-of k)
+    else if eq-i64 w 4 then unpack-u32 src base bw (mask-of bw) dst (wrapping-mul-i64 s 4) 0 (nat-of k)
+    else unpack-u64 src base bw (mask-of bw) dst (wrapping-mul-i64 s 8) 0 (nat-of k)
+
+-- | Value `j` of a group of eight held in `word`.
+eighth: I64 -> I64 -> I64 -> I64 -> I64
+eighth word bw mask j = bit-and-i64 (wrapping-u64-to-i64 (wrapping-shr-u64 (wrapping-i64-to-u64 word) (wrapping-i64-to-u32 (wrapping-mul-i64 j bw)))) mask
+
+-- | `k` groups of eight values into byte slots from `at`, one load and eight stores a group.
+eights-u8: Bytes -> I64 -> I64 -> I64 -> Bytes -> I64 -> Nat -> Unit
+eights-u8 src p bw mask dst at k =
   if k == 0 then ()
     else
-      let v = packed-at src base bw mask j in
-      let _ = put-slot dst (wrapping-add-i64 s j) w v in
-      unpack-bits-go src base bw mask dst s w (wrapping-add-i64 j 1) (k - 1)
+      let word = bits-at src p in
+      let _ = set-u8 dst at (eighth word bw mask 0) in
+      let _ = set-u8 dst (wrapping-add-i64 at 1) (eighth word bw mask 1) in
+      let _ = set-u8 dst (wrapping-add-i64 at 2) (eighth word bw mask 2) in
+      let _ = set-u8 dst (wrapping-add-i64 at 3) (eighth word bw mask 3) in
+      let _ = set-u8 dst (wrapping-add-i64 at 4) (eighth word bw mask 4) in
+      let _ = set-u8 dst (wrapping-add-i64 at 5) (eighth word bw mask 5) in
+      let _ = set-u8 dst (wrapping-add-i64 at 6) (eighth word bw mask 6) in
+      let _ = set-u8 dst (wrapping-add-i64 at 7) (eighth word bw mask 7) in
+      eights-u8 src (wrapping-add-i64 p bw) bw mask dst (wrapping-add-i64 at 8) (k - 1)
 
+eights-u32: Bytes -> I64 -> I64 -> I64 -> Bytes -> I64 -> Nat -> Unit
+eights-u32 src p bw mask dst o k =
+  if k == 0 then ()
+    else
+      let word = bits-at src p in
+      let _ = set-le32 dst o (eighth word bw mask 0) in
+      let _ = set-le32 dst (wrapping-add-i64 o 4) (eighth word bw mask 1) in
+      let _ = set-le32 dst (wrapping-add-i64 o 8) (eighth word bw mask 2) in
+      let _ = set-le32 dst (wrapping-add-i64 o 12) (eighth word bw mask 3) in
+      let _ = set-le32 dst (wrapping-add-i64 o 16) (eighth word bw mask 4) in
+      let _ = set-le32 dst (wrapping-add-i64 o 20) (eighth word bw mask 5) in
+      let _ = set-le32 dst (wrapping-add-i64 o 24) (eighth word bw mask 6) in
+      let _ = set-le32 dst (wrapping-add-i64 o 28) (eighth word bw mask 7) in
+      eights-u32 src (wrapping-add-i64 p bw) bw mask dst (wrapping-add-i64 o 32) (k - 1)
+
+-- One loop per slot width, so the width is not tested per value.
+unpack-u8: Bytes -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> Nat -> Unit
+unpack-u8 src base bw mask dst at j k =
+  if k == 0 then ()
+    else
+      let _ = set-u8 dst (wrapping-add-i64 at j) (packed-at src base bw mask j) in
+      unpack-u8 src base bw mask dst at (wrapping-add-i64 j 1) (k - 1)
+
+unpack-u32: Bytes -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> Nat -> Unit
+unpack-u32 src base bw mask dst at j k =
+  if k == 0 then ()
+    else
+      let _ = set-le32 dst at (packed-at src base bw mask j) in
+      unpack-u32 src base bw mask dst (wrapping-add-i64 at 4) (wrapping-add-i64 j 1) (k - 1)
+
+unpack-u64: Bytes -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> Nat -> Unit
+unpack-u64 src base bw mask dst at j k =
+  if k == 0 then ()
+    else
+      let _ = set-le64 dst at (packed-at src base bw mask j) in
+      unpack-u64 src base bw mask dst (wrapping-add-i64 at 8) (wrapping-add-i64 j 1) (k - 1)
+
+-- | `k` slots of `w` bytes from slot `s` set to `v`, eight bytes a store where the run
+-- allows, then one slot at a time.
 fill: Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
 fill dst s w v k =
+  let n = nat-to-i64-or k in
+  let start = wrapping-mul-i64 s w in
+  let size = wrapping-mul-i64 n w in
+  let words = wrapping-shr-i64 size 3 in
+  let pattern = if eq-i64 w 1 then wrapping-mul-i64 (bit-and-i64 v 255) 72340172838076673
+                else if eq-i64 w 4 then bit-or-i64 (bit-and-i64 v 4294967295) (wrapping-shl-i64 v 32)
+                else v in
+  let _ = fill-words dst start pattern (nat-of words) in
+  let done = wrapping-shl-i64 words 3 in
+  fill-slots dst (wrapping-add-i64 s (div-or-zero done w)) w v (nat-of (wrapping-sub-i64 n (div-or-zero done w)))
+
+nat-to-i64-or: Nat -> I64
+nat-to-i64-or k = if k <= 4611686018427387903 then nat-to-i64 k else 0
+
+fill-words: Bytes -> I64 -> I64 -> Nat -> Unit
+fill-words dst at pattern k =
+  if k == 0 then ()
+    else
+      let _ = set-le64 dst at pattern in
+      fill-words dst (wrapping-add-i64 at 8) pattern (k - 1)
+
+fill-slots: Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
+fill-slots dst s w v k =
   if k == 0 then ()
     else
       let _ = put-slot dst s w v in
-      fill dst (wrapping-add-i64 s 1) w v (k - 1)
+      fill-slots dst (wrapping-add-i64 s 1) w v (k - 1)
 
 -- | `n` values of `bw` bits from the hybrid in [pos, end) into slots from
 -- `at` of `w` bytes. Returns the number written.
