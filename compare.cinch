@@ -1,6 +1,6 @@
 -- | cinch-parquet against the libraries it competes with, in one process: the Rust `parquet`
 -- crate's Arrow reader and pyarrow, through CPython embedded by `competitors/`, a C-ABI
--- library this program links. Built on Stage 3 and run by `python3 infra/run.py --compare`.
+-- library this program links. Built on Stage 3 and run by `run.py compare` (steps/compare.sh).
 -- The pattern is cinch-flatbuffers' compare.cinch.
 --
 --   compare NAME PATH [NAME PATH ...]

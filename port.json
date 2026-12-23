@@ -1,0 +1,18 @@
+{
+ "port": "cinch-parquet",
+ "ship": ["port.json", "steps", "upstream.json", "pqread.cinch", "pqwrite.cinch", "compare.cinch", "profile.cinch",
+          "parquet", "conformance", "bench", "competitors/Cargo.toml", "competitors/Cargo.lock", "competitors/src"],
+ "sources": {"cinch-arrow": {"ship": ["arrow/array.cinch", "arrow/buf.cinch"]}},
+ "steps": {
+  "fetch": {"help": "parquet-testing at its pin and the crates competitors/ locks, running none of them",
+            "sandbox": "fetch", "script": "steps/fetch.sh"},
+  "conformance": {"help": "the reader and the writer on every parquet-testing file, against pyarrow; the report into scratch/conformance/; argument: the optimisation level (2)",
+                  "sandbox": "build", "script": "steps/conformance.sh",
+                  "bring_back": [{"from": "report.tar.gz", "to": "scratch/conformance", "as": "tar"}]},
+  "compare": {"help": "this reader against the parquet crate and pyarrow on the same files; the record into bench/results/",
+              "sandbox": "build", "script": "steps/compare.sh", "timing": true,
+              "bring_back": [{"from": "record.json", "to": "bench/results/", "as": "record"}]},
+  "entry": {"help": "build an entry file with Stage 3 and run it: FILE, then the program's arguments",
+            "sandbox": "build", "script": "steps/entry.sh"}
+ }
+}

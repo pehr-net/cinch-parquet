@@ -2,7 +2,7 @@
 """Check the writer: every parquet-testing file pyarrow reads is read with cinch-parquet and
 written back with `write-parquet` (`pqwrite`), once per codec the writer offers, and pyarrow's
 reading of the written file is compared with its reading of the original. Runs on the VM, in
-the build sandbox, from `infra/run.py --conformance`.
+the build sandbox, from `run.py conformance` (steps/conformance.sh).
 
     python3 -I conformance/write.py PQWRITE DATA_DIR REPORT_DIR WORK_DIR
 

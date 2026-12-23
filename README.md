@@ -30,7 +30,7 @@ projects, or the Cinch project. Where this reader and the format disagree, the b
 
 **Conformance: 83 of the 84 parquet-testing files a reference reads, read here, give the same
 schema and the same values; the 84th uses ALP, which this reader refuses**
-(`python3 infra/run.py --conformance`; 102 files at parquet-testing `dd09f358`, 2026-12-14).
+(`run.py conformance`; 102 files at parquet-testing `dd09f358`, 2026-12-14).
 `conformance/run.py` reads each file with `pqread` and with a reference, and compares their
 text; the per-file outcomes land in `scratch/conformance/summary.txt`. The reference is pyarrow
 23.0.1 (Debian's `python3-pyarrow`), which reads 78 of the files. For a file pyarrow refuses,
@@ -77,7 +77,7 @@ as cinch-flatbuffers does. Each library is timed by the runtime's monotonic cloc
 call, and all must give the same answer:
 
 ```
-python3 infra/run.py --compare
+run.py compare
 ```
 
 The input is one table of 1,000,000 rows in row groups of 131,072 (`bench/make.py`: an int64
@@ -144,23 +144,23 @@ table shape: what it tells is where the time goes, not how other files will fare
 
 ## Working here
 
-- **Cinch runs only on the VMs.** cincha (`--stack alpha`, the default) and chatg on girdwood
-  (`--stack girdwood`), which private-runner's deploy-tool stacks build and own, hold Cinch, its compiler and everything fetched for it. This repository never
-  installs, builds or runs any of it on the workstation: `infra/run.py` ships the files
-  `infra/conf.py` names (and cinch-arrow's `arrow/array.cinch` and `arrow/buf.cinch` from the
-  sibling checkout, into the tree's `arrow/`) to the VM over ssh and runs there in the systemd
-  sandbox private-runner defines (no network but for `--fetch`, writes only its build and work
-  directories).
+- **Cinch never runs on the workstation**, nor anything fetched for it. `port.json` names the
+  files that go to the machine set aside for Cinch (with cinch-arrow's `arrow/array.cinch` and
+  `arrow/buf.cinch`, from the sibling checkout, into the tree's `arrow/`) and the steps run
+  there, each a script of this repository's in `steps/`, run in the shipped tree inside a
+  sandbox (build: no network; fetch: no private network, and it runs nothing it downloads). A
+  porting driver, `run.py`, ships the tree and runs a step through the runner its user
+  configures; each script reads the places it needs from its environment (`steps/env.sh`).
 
   ```
-  python3 infra/run.py --fetch          # parquet-testing at its pin and competitors/' crates, once
-  python3 infra/run.py --conformance    # every parquet-testing file, read here and by pyarrow
-  python3 infra/run.py --compare        # this reader, the parquet crate and pyarrow, timed
-  python3 infra/run.py --entry pqread.cinch -- /path/on/the/vm.parquet   # any entry, with arguments
+  run.py fetch              # parquet-testing at its pin and competitors/' crates, once
+  run.py conformance        # every parquet-testing file, read here and by pyarrow; the report into scratch/conformance/
+  run.py compare            # this reader, the parquet crate and pyarrow, timed (a timing step)
+  run.py entry -- pqread.cinch /path/on/that/machine.parquet   # any entry, with arguments
   ```
 
-- **The compiler of record is Stage 3** at upstream with cinch-patch-series' patches
-  (private-runner's `infra/stage3.py build --patched`), driven by cinch-bindings' `cinch-project`. The
+- **The compiler of record is Stage 3** at upstream with cinch-patch-series' patches, driven by
+  cinch-bindings' `cinch-project`, the `$CINCH_STAGE3` and `$CINCH_PROJECT` the runner gives. The
   figures that count are its.
 - **cinch-arrow is used, never edited or copied.** Its Cinch modules are shipped by path
   from `../cinch-arrow` as they stand. A change this reader needs there goes to the session
@@ -223,6 +223,6 @@ tree's children (a5). Both were rewritten (a helper function; a `Nat` depth thro
 | `profile.cinch` | Reads a file `K` times and nothing else, for callgrind by hand |
 | `compare.cinch`, `bench/` | The bench: `pages` (decompression alone), `make.py` (the files), `compare.py` (medians and the record), `record.py` (private-runner's portbench copy) |
 | `competitors/` | The `parquet` crate and pyarrow behind a C ABI, as a shared library `compare.cinch` links, and `pq2ipc`, the crate as conformance's second judge; built on the VM only |
-| `infra/` | `run.py`, which runs Cinch on the VM, and `conf.py`, where |
+| `port.json`, `steps/` | What ships to the machine set aside for Cinch, and the steps run there |
 | `upstream.json` | The third-party pins (parquet-format, parquet-testing), each with its licence and the modules it informs; bench records carry them |
 | `scratch/` | A run's leavings, ignored by git |

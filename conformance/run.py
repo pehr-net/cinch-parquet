@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read every Parquet file under parquet-testing's data/ with cinch-parquet (`pqread`) and with
 a reference reader, and compare the two readings as text. Runs on the VM, in the build
-sandbox, from `infra/run.py --conformance`.
+sandbox, from `run.py conformance` (steps/conformance.sh).
 
     python3 -I conformance/run.py PQREAD DATA_DIR REPORT_DIR [PQ2IPC]
 

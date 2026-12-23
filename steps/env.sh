@@ -1,0 +1,23 @@
+# Sourced by every step: where parquet-testing and the programs live in the places the runner
+# gives (PORT_SRC, PORT_CACHE), and the one build line every step shares.
+export LANG=C.UTF-8
+# Apache's Parquet test files (apache/parquet-testing), at the commit upstream.json pins (entry
+# "parquet-testing", with its licence), read here so the pin is written once. Only data/ is
+# read: the files the conformance run reads, each also read by pyarrow.
+read -r TESTING_REPO TESTING_COMMIT < <(python3 -I -c '
+import json; u = json.load(open("upstream.json"))["upstreams"]["parquet-testing"]; print(u["repo"], u["commit"])')
+TESTING_SRC="$PORT_SRC/parquet-testing"
+# Stage 3's programs (the suite, the conformance reader and writer, the benches), the
+# competitors' cargo target, and the bench files bench/make.py writes with pyarrow: caches.
+PROGRAMS="$PORT_CACHE/programs"
+COMPETITORS="$PORT_CACHE/competitors"
+BENCH_DATA="$PORT_CACHE/bench-data"
+# The reference reader is pyarrow, the machine's python3-pyarrow (Arrow C++, Apache-2.0), which
+# its runner's owner installs; the Rust reference is the `parquet` crate, built by competitors/.
+
+# Build ENTRY with Stage 3 at OPT into PROGRAMS, with any further arguments.
+stage3() {
+  local entry=$1 opt=$2; shift 2
+  CINCH_SHARED_CACHE="$CINCH_STAGE3_CACHE" "$CINCH_PROJECT" --stage "$CINCH_STAGE3" --root . \
+    --out "$PROGRAMS" --opt "$opt" "$@" "$entry"
+}
