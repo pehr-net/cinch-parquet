@@ -27,8 +27,8 @@ sys.path.insert(0, str(HERE))  # python3 -I leaves the script's own directory of
 import record  # noqa: E402 - bench/record.py, beside this file
 OURS = "cinch-parquet"
 WARMUP = 1
-# Every library verifies its input: none of the three has a reader that trusts a file.
-INPUTS = None
+# Every library verifies its input: none of the three has a reader that trusts a file, so
+# every case of every implementation is "verified" (the `inputs` the record is written with).
 
 
 def implementations():
@@ -88,7 +88,8 @@ def main():
             print(f"{workload:14} {name:18} {ms:10.2f} {ratio:20.2f}  {next(iter(answers[workload]))}", flush=True)
     if args.record:
         rounds = max(counts.values()) - WARMUP
-        record.write(args.record, ctx, samples, rounds, INPUTS)
+        inputs = {w: {n: "verified" for n in libs} for w, libs in times.items()}
+        record.write(args.record, ctx, samples, rounds, inputs)
         print(f"record: {args.record}", flush=True)
 
 

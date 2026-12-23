@@ -1,0 +1,352 @@
+-- | A cinch-arrow `Table` written as a Parquet file.
+--
+-- Each record batch becomes a row group and each top-level column a column chunk of one
+-- data page (v1): definition levels, RLE-encoded, when the field is nullable, then the
+-- present values PLAIN. The page is compressed with `codec`: 0 none, 1 Snappy, 2 gzip,
+-- 7 LZ4 raw. Zstandard waits for a compressor in Cinch's standard library, which decodes
+-- it only.
+--
+-- The columns it writes: booleans, integers of 8 to 64 bits signed and unsigned, floats of
+-- 32 and 64 bits, date32, timestamps in milliseconds, microseconds or nanoseconds, UTF-8
+-- strings and binaries with 32-bit offsets, each with the Parquet types and annotations
+-- pyarrow writes for it, so pyarrow reads back the Arrow schema it was given. Anything else
+-- (nested types, decimals, dictionaries, large and view layouts) is an `Err` naming the
+-- field, never a file that reads back differently.
+
+import arrow/array
+import arrow/buf
+import data/bytes
+import data/bytes-builder
+import data/core
+import data/list
+import data/option
+import data/result
+import data/string
+import parquet/bytes hiding (nat-of)
+import text/gzip (gzip-encode)
+import text/lz4 (lz4-block-compress)
+import text/snappy (snappy-compress)
+
+export write-parquet, writable-codec
+
+-- Thrift's compact protocol, written --------------------------------------------
+
+-- | A Thrift value to write: i32, i64, an i8 (BYTE), a boolean, binary, a struct's fields
+-- by id, a list of one element type (its compact type code) and its elements.
+data TW
+  | WI32 I64
+  | WI64 I64
+  | WByte I64
+  | WBool Bool
+  | WBin Bytes
+  | WStruct (List (I64, TW))
+  | WList I64 (List TW)
+
+-- | The compact type code of a value.
+code-of: TW -> I64
+code-of v = case v of
+  WI32 _ -> 5
+  WI64 _ -> 6
+  WByte _ -> 3
+  WBool b -> if b then 1 else 2
+  WBin _ -> 8
+  WStruct _ -> 12
+  WList _ _ -> 9
+
+zz: I64 -> I64
+zz x = bit-xor-i64 (wrapping-shl-i64 x 1) (wrapping-shr-i64 x 63)
+
+-- | `x` as an unsigned varint.
+varint: BytesBuilder %1 -> I64 -> BytesBuilder
+varint bb x = varint-go bb x 10
+
+varint-go: BytesBuilder %1 -> I64 -> Nat -> BytesBuilder
+varint-go bb x k =
+  let rest = wrapping-u64-to-i64 (wrapping-shr-u64 (wrapping-i64-to-u64 x) (wrapping-i64-to-u32 7)) in
+  let low = bit-and-i64 x 127 in
+  if k == 0 || eq-i64 rest 0 then bb-push-u8 bb (wrapping-i64-to-u8 low)
+    else varint-go (bb-push-u8 bb (wrapping-i64-to-u8 (bit-or-i64 low 128))) rest (k - 1)
+
+byte: BytesBuilder %1 -> I64 -> BytesBuilder
+byte bb x = bb-push-u8 bb (wrapping-i64-to-u8 x)
+
+-- | A value's body (a field's or element's, after its header). `d` bounds the nesting.
+write-val: Nat -> BytesBuilder %1 -> TW -> BytesBuilder
+write-val d bb v = case v of
+  WI32 x -> varint bb (zz x)
+  WI64 x -> varint bb (zz x)
+  WByte x -> byte bb x
+  WBool b -> bb
+  WBin b -> bb-push-bytes (varint bb (bytes-len-i64 b)) b
+  WStruct fs -> if d == 0 then byte bb 0 else write-fields (d - 1) bb fs 0
+  WList t xs -> if d == 0 then byte bb 0 else write-elems (d - 1) (list-header bb t (list-length-i64 xs 0)) t xs
+
+list-length-i64: forall a. List a -> I64 -> I64
+list-length-i64 xs acc = case xs of
+  Nil -> acc
+  Cons _ rest -> list-length-i64 rest (wrapping-add-i64 acc 1)
+
+list-header: BytesBuilder %1 -> I64 -> I64 -> BytesBuilder
+list-header bb t n =
+  if n < 15 then byte bb (bit-or-i64 (wrapping-shl-i64 n 4) t)
+    else varint (byte bb (bit-or-i64 240 t)) n
+
+-- | List elements: a boolean is one byte, 1 or 2; everything else its body.
+write-elems: Nat -> BytesBuilder %1 -> I64 -> List TW -> BytesBuilder
+write-elems d bb t xs = case xs of
+  Nil -> bb
+  Cons x rest -> case x of
+    WBool b -> write-elems d (byte bb (if b then 1 else 2)) t rest
+    _ -> write-elems d (write-val d bb x) t rest
+
+-- | A struct's fields in id order, then the stop byte. A field's header carries the id as
+-- a delta from the previous one when it is 1 to 15, and in full otherwise.
+write-fields: Nat -> BytesBuilder %1 -> List (I64, TW) -> I64 -> BytesBuilder
+write-fields d bb fs last = case fs of
+  Nil -> byte bb 0
+  Cons (id, v) rest ->
+    let delta = wrapping-sub-i64 id last in
+    let t = code-of v in
+    let headed = if 0 < delta && delta <= 15 then byte bb (bit-or-i64 (wrapping-shl-i64 delta 4) t)
+                 else varint (byte bb t) (zz id) in
+    write-fields d (write-val d headed v) rest id
+
+-- | A struct written whole, as its own bytes.
+struct-bytes: List (I64, TW) -> Bytes
+struct-bytes fs = bb-finish (write-fields 32 (bb-with-capacity 256) fs 0)
+
+-- Columns ------------------------------------------------------------------------
+
+-- | How a column is written: its Parquet physical type (0 BOOLEAN, 1 INT32, 2 INT64,
+-- 4 FLOAT, 5 DOUBLE, 6 BYTE_ARRAY), the Arrow value width in bytes (0 for byte arrays,
+-- -1 for booleans), whether a narrower integer is sign-extended, and the schema
+-- element's converted type (-1 none) and logical type.
+data Plan = { pt: I64, aw: I64, signed: Bool, conv: I64, logical: Option (List (I64, TW)) }
+
+empty-struct: TW
+empty-struct = WStruct Nil
+
+plan-of: Field -> Result String Plan
+plan-of f = case f.atype of
+  TBool -> Ok (Plan { pt = 0, aw = -1, signed = False, conv = -1, logical = None })
+  TInt w s -> int-plan w s
+  TFloat w ->
+    if eq-i64 w 32 then Ok (Plan { pt = 4, aw = 4, signed = False, conv = -1, logical = None })
+      else if eq-i64 w 64 then Ok (Plan { pt = 5, aw = 8, signed = False, conv = -1, logical = None })
+      else Err (string-concat f.name ": half floats are not written yet")
+  TDate w ->
+    if eq-i64 w 32 then Ok (Plan { pt = 1, aw = 4, signed = True, conv = 6, logical = Some [(6, empty-struct)] })
+      else Err (string-concat f.name ": date64 is not written yet")
+  TTimestamp u tz -> case time-unit u of
+    None -> Err (string-concat f.name ": timestamps in seconds are not written yet")
+    Some (unit, conv) ->
+      let utc = case tz of
+            Some _ -> True
+            None -> False in
+      Ok (Plan { pt = 2, aw = 8, signed = True, conv = if utc then conv else -1,
+                 logical = Some [(8, WStruct [(1, WBool utc), (2, WStruct [(unit, empty-struct)])])] })
+  TUtf8 -> Ok (Plan { pt = 6, aw = 0, signed = False, conv = 0, logical = Some [(1, empty-struct)] })
+  TBinary -> Ok (Plan { pt = 6, aw = 0, signed = False, conv = -1, logical = None })
+  _ -> Err (string-concat f.name ": this column type is not written yet")
+
+-- | A timestamp unit's TimeUnit variant and converted type (-1 for nanoseconds).
+time-unit: TimeUnit -> Option (I64, I64)
+time-unit u = case u of
+  Milli -> Some (1, 9)
+  Micro -> Some (2, 10)
+  Nano -> Some (3, -1)
+  _ -> None
+
+-- | Integers: INT32 up to 32 bits, INT64 for 64, annotated as pyarrow annotates them
+-- (INT_8, INT_16, UINT_8 to UINT_64; plain int32 and int64 carry the logical type only).
+int-plan: I64 -> Bool -> Result String Plan
+int-plan w s =
+  let pt = if eq-i64 w 64 then 2 else 1 in
+  let conv = if s then (if eq-i64 w 8 then 15 else if eq-i64 w 16 then 16 else -1)
+             else (if eq-i64 w 8 then 11 else if eq-i64 w 16 then 12 else if eq-i64 w 32 then 13 else 14) in
+  if eq-i64 w 8 || eq-i64 w 16 || eq-i64 w 32 || eq-i64 w 64 then
+      Ok (Plan { pt = pt, aw = wrapping-shr-i64 w 3, signed = s, conv = conv,
+                 logical = Some [(10, WStruct [(1, WByte w), (2, WBool s)])] })
+    else Err "integer width"
+
+-- | The schema element of a column.
+element: Field -> Plan -> TW
+element f p =
+  let base = [(1, WI32 p.pt), (3, WI32 (if f.nullable then 1 else 0)), (4, WBin (string-to-bytes f.name))] in
+  let withconv = if 0 <= p.conv then append-fields base [(6, WI32 p.conv)] else base in
+  case p.logical of
+    Some l -> WStruct (append-fields withconv [(10, WStruct l)])
+    None -> WStruct withconv
+
+append-fields: List (I64, TW) -> List (I64, TW) -> List (I64, TW)
+append-fields xs ys = case xs of
+  Nil -> ys
+  Cons x rest -> Cons x (append-fields rest ys)
+
+-- Pages ----------------------------------------------------------------------------
+
+-- | Whether slot `i` of `a` holds a value.
+present: Bytes -> I64 -> I64 -> Bool
+present valid start i =
+  if eq-i64 (bytes-len-i64 valid) 0 then True
+    else
+      let bit = wrapping-add-i64 start i in
+      ne-i64 (bit-and-i64 (wrapping-shr-i64 (u8-at valid (wrapping-shr-i64 bit 3)) (wrapping-i64-to-u32 (bit-and-i64 bit 7))) 1) 0
+
+-- | Definition levels, 0 or 1 per slot, as the RLE/bit-packed hybrid in runs, after the
+-- 4-byte length the page puts before them.
+def-levels: Bytes -> I64 -> BytesBuilder %1 -> BytesBuilder
+def-levels valid n bb =
+  let runs = bb-finish (level-runs valid n (bb-with-capacity 64) 0 (nat-of n)) in
+  bb-push-bytes (bb-push-u32-le bb (wrapping-i64-to-u32 (bytes-len-i64 runs))) runs
+
+level-runs: Bytes -> I64 -> BytesBuilder %1 -> I64 -> Nat -> BytesBuilder
+level-runs valid n bb i k =
+  if k == 0 || n <= i then bb
+    else
+      let v = present valid 0 i in
+      let len = run-length valid n v (wrapping-add-i64 i 1) 1 k in
+      level-runs valid n (byte (varint bb (wrapping-shl-i64 len 1)) (if v then 1 else 0)) (wrapping-add-i64 i len) (k - 1)
+
+run-length: Bytes -> I64 -> Bool -> I64 -> I64 -> Nat -> I64
+run-length valid n v i len k =
+  if k == 0 || n <= i || not (same (present valid 0 i) v) then len
+    else run-length valid n v (wrapping-add-i64 i 1) (wrapping-add-i64 len 1) (k - 1)
+
+same: Bool -> Bool -> Bool
+same a b = if a then b else not b
+
+-- | The present values of `a`, PLAIN.
+plain-values: Plan -> ArrowArray -> Bytes -> BytesBuilder %1 -> BytesBuilder
+plain-values p a valid bb =
+  let vals = buf-bytes a.values in
+  if eq-i64 p.aw 0 then strings (buf-bytes a.offsets) vals valid bb 0 (nat-of a.len)
+    else if p.aw < 0 then bools vals valid bb 0 0 0 (nat-of a.len)
+    else if eq-i64 (bytes-len-i64 valid) 0 && (eq-i64 p.aw 4 || eq-i64 p.aw 8) then
+      bb-push-bytes-slice bb vals 0 (wrapping-mul-i64 a.len p.aw)
+    else fixed p vals valid bb 0 (nat-of a.len)
+
+-- | Fixed-width values, each widened to its physical type's width.
+fixed: Plan -> Bytes -> Bytes -> BytesBuilder %1 -> I64 -> Nat -> BytesBuilder
+fixed p vals valid bb i k =
+  if k == 0 then bb
+    else if present valid 0 i then fixed p vals valid (one-fixed p vals i bb) (wrapping-add-i64 i 1) (k - 1)
+    else fixed p vals valid bb (wrapping-add-i64 i 1) (k - 1)
+
+one-fixed: Plan -> Bytes -> I64 -> BytesBuilder %1 -> BytesBuilder
+one-fixed p vals i bb =
+  if eq-i64 p.aw 8 then bb-push-u64-le bb (wrapping-i64-to-u64 (le64-at vals (wrapping-mul-i64 i 8)))
+    else if eq-i64 p.aw 4 then bb-push-u32-le bb (wrapping-i64-to-u32 (le32-at vals (wrapping-mul-i64 i 4)))
+    else if eq-i64 p.aw 2 then
+      let x = le16-at vals (wrapping-mul-i64 i 2) in
+      bb-push-u32-le bb (wrapping-i64-to-u32 (if p.signed && 32768 <= x then wrapping-sub-i64 x 65536 else x))
+    else
+      let x = u8-at vals i in
+      bb-push-u32-le bb (wrapping-i64-to-u32 (if p.signed && 128 <= x then wrapping-sub-i64 x 256 else x))
+
+-- | Booleans, bit-packed eight to a byte, least significant first.
+bools: Bytes -> Bytes -> BytesBuilder %1 -> I64 -> I64 -> I64 -> Nat -> BytesBuilder
+bools vals valid bb i acc nbits k =
+  if k == 0 then (if 0 < nbits then byte bb acc else bb)
+    else if present valid 0 i then
+      let bit = if present vals 0 i then wrapping-shl-i64 1 (wrapping-i64-to-u32 nbits) else 0 in
+      let acc2 = bit-or-i64 acc bit in
+      if eq-i64 nbits 7 then bools vals valid (byte bb acc2) (wrapping-add-i64 i 1) 0 0 (k - 1)
+        else bools vals valid bb (wrapping-add-i64 i 1) acc2 (wrapping-add-i64 nbits 1) (k - 1)
+    else bools vals valid bb (wrapping-add-i64 i 1) acc nbits (k - 1)
+
+-- | Byte arrays: each a 4-byte length and its bytes.
+strings: Bytes -> Bytes -> Bytes -> BytesBuilder %1 -> I64 -> Nat -> BytesBuilder
+strings offs vals valid bb i k =
+  if k == 0 then bb
+    else if present valid 0 i then
+      let s = le32-at offs (wrapping-mul-i64 4 i) in
+      let e = le32-at offs (wrapping-mul-i64 4 (wrapping-add-i64 i 1)) in
+      let len = wrapping-sub-i64 e s in
+      strings offs vals valid (bb-push-bytes-slice (bb-push-u32-le bb (wrapping-i64-to-u32 len)) vals s len) (wrapping-add-i64 i 1) (k - 1)
+    else strings offs vals valid bb (wrapping-add-i64 i 1) (k - 1)
+
+-- | A page's body compressed by `codec`.
+compress: I64 -> Bytes -> Bytes
+compress codec b =
+  if eq-i64 codec 1 then snappy-compress b
+    else if eq-i64 codec 2 then gzip-encode b
+    else if eq-i64 codec 7 then lz4-block-compress b
+    else b
+
+writable-codec: I64 -> Bool
+writable-codec c = eq-i64 c 0 || eq-i64 c 1 || eq-i64 c 2 || eq-i64 c 7
+
+-- | A column chunk as written: its page (header and body) and its ColumnMetaData.
+data Chunk = { cbytes: Bytes, cmeta: List (I64, TW) }
+
+-- | The chunk of column `a`, written at file position `at`.
+chunk: Field -> Plan -> I64 -> ArrowArray -> I64 -> Chunk
+chunk f p codec a at =
+  let valid = if f.nullable && 0 < a.nulls then buf-bytes a.validity else bytes-new 0 in
+  let levels = if f.nullable then def-levels valid a.len (bb-with-capacity 64) else bb-with-capacity 64 in
+  let body = bb-finish (plain-values p a valid levels) in
+  let stored = compress codec body in
+  let header = struct-bytes [(1, WI32 0), (2, WI32 (bytes-len-i64 body)), (3, WI32 (bytes-len-i64 stored)),
+                             (5, WStruct [(1, WI32 a.len), (2, WI32 0), (3, WI32 3), (4, WI32 3)])] in
+  let size = wrapping-add-i64 (bytes-len-i64 header) (bytes-len-i64 stored) in
+  let usize = wrapping-add-i64 (bytes-len-i64 header) (bytes-len-i64 body) in
+  let cm = [(1, WI32 p.pt), (2, WList 5 [WI32 0, WI32 3]), (3, WList 8 [WBin (string-to-bytes f.name)]),
+              (4, WI32 codec), (5, WI64 a.len), (6, WI64 usize), (7, WI64 size), (9, WI64 at)] in
+  Chunk { cbytes = bb-finish (bb-push-bytes (bb-push-bytes (bb-with-capacity size) header) stored), cmeta = cm }
+
+-- File ------------------------------------------------------------------------------
+
+-- | The file's columns as written: each field and its plan.
+plans: List Field -> List (Field, Plan) -> Result String (List (Field, Plan))
+plans fs acc = case fs of
+  Nil -> Ok (reverse acc)
+  Cons f rest -> case plan-of f of
+    Err e -> Err e
+    Ok p -> plans rest (Cons (f, p) acc)
+
+-- | One row group per batch: each column's chunk, written from file position `at` on, and
+-- the row groups' metadata for the footer.
+groups: List (Field, Plan) -> I64 -> List Batch -> I64 -> List Bytes -> List TW -> Result String (List Bytes, List TW)
+groups ps codec bs at out acc = case bs of
+  Nil -> Ok (reverse out, reverse acc)
+  Cons b rest -> case columns ps codec b.columns at out Nil 0 of
+    Err e -> Err e
+    Ok (out2, metas, total) ->
+      let rg = WStruct [(1, WList 12 metas), (2, WI64 total), (3, WI64 b.rows)] in
+      groups ps codec rest (wrapping-add-i64 at total) out2 (Cons rg acc)
+
+columns: List (Field, Plan) -> I64 -> List ArrowArray -> I64 -> List Bytes -> List TW -> I64 -> Result String (List Bytes, List TW, I64)
+columns ps codec arrays at out acc total = case ps of
+  Nil -> Ok (out, reverse acc, total)
+  Cons (f, p) rest -> case arrays of
+    Nil -> Err "a batch has fewer columns than the schema"
+    Cons a more ->
+      let c = chunk f p codec a at in
+      let n = bytes-len-i64 c.cbytes in
+      let cc = WStruct [(2, WI64 at), (3, WStruct c.cmeta)] in
+      columns rest codec more (wrapping-add-i64 at n) (Cons c.cbytes out) (Cons cc acc) (wrapping-add-i64 total n)
+
+push-all: BytesBuilder %1 -> List Bytes -> BytesBuilder
+push-all bb xs = case xs of
+  Nil -> bb
+  Cons x rest -> push-all (bb-push-bytes bb x) rest
+
+-- | The table as a Parquet file, its pages compressed with `codec`.
+write-parquet: Table -> I64 -> Result String Bytes
+write-parquet t codec =
+  if not (writable-codec codec) then Err "codec not written: 0 none, 1 Snappy, 2 gzip and 7 LZ4 raw are"
+    else case plans t.schema Nil of
+      Err e -> Err e
+      Ok ps -> case groups ps codec t.batches 4 Nil Nil of
+        Err e -> Err e
+        Ok (chunks, rgs) ->
+          let rows = foldr (\b acc -> wrapping-add-i64 b.rows acc) 0 t.batches in
+          let root = WStruct [(4, WBin (string-to-bytes "schema")), (5, WI32 (list-length-i64 ps 0))] in
+          let schema = Cons root (map (\fp -> case fp of
+                (f, p) -> element f p) ps) in
+          let footer = struct-bytes [(1, WI32 1), (2, WList 12 schema), (3, WI64 rows), (4, WList 12 rgs),
+                                     (6, WBin (string-to-bytes "cinch-parquet"))] in
+          let body = push-all (bb-push-bytes (bb-with-capacity 65536) (string-to-bytes "PAR1")) chunks in
+          let tail = bb-push-u32-le (bb-push-bytes body footer) (wrapping-i64-to-u32 (bytes-len-i64 footer)) in
+          Ok (bb-finish (bb-push-bytes tail (string-to-bytes "PAR1")))

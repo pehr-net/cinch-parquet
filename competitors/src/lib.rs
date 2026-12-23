@@ -22,7 +22,6 @@ use std::sync::OnceLock;
 use arrow_array::Array;
 use bytes::Bytes;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
-use parquet::column::page::PageReader;
 use parquet::file::reader::{FileReader, SerializedFileReader};
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
