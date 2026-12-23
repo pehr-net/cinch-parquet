@@ -157,6 +157,8 @@ table shape: what it tells is where the time goes, not how other files will fare
   run.py conformance        # every parquet-testing file, read here and by pyarrow; the report into scratch/conformance/
   run.py compare            # this reader, the parquet crate and pyarrow, timed (a timing step)
   run.py entry -- pqread.cinch /path/on/that/machine.parquet   # any entry, with arguments
+  run.py profile -- callgrind snappy 1 40   # the reader under callgrind (or perf) on a bench file
+  run.py --target girdwood conformance      # any step on chatg rather than cincha
   ```
 
 - **The compiler of record is Stage 3** at upstream with cinch-patch-series' patches, driven by
