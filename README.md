@@ -23,26 +23,32 @@ projects, or the Cinch project. Where this reader and the format disagree, the b
 | Codecs: Snappy, gzip, Zstandard, LZ4 raw, LZ4 in Hadoop's framing (and the older files that put a raw block or a frame there), through `Text.Snappy`, `Text.Gzip`, `Text.Zstd`, `Text.Lz4` | Written | conformance |
 | Arrow types as pyarrow gives them: logical and converted types, INT96 timestamps, decimals of 128 and 256 bits, FLOAT16, UUID and other fixed-length binaries, `null` | Written | conformance (types compared as text) |
 | Nested: optional and repeated groups, the LIST and MAP conventions and their backward-compatibility rules, a MAP of keys only | Written | conformance |
-| ALP, LZO, Brotli, BIT_PACKED levels, encrypted footers and columns | Refused with an error naming what stopped it | |
+| ALP, LZO, Brotli, BIT_PACKED levels, encrypted footers and columns | Refused with an error naming what stopped it | ALP is the one the `parquet` crate reads: conformance counts it against this reader |
 | Writer: flat columns (booleans, integers of 8 to 64 bits, floats, date32, timestamps, strings, binaries), nullable or not, PLAIN values and RLE definition levels, one page per column chunk and one row group per batch; uncompressed, Snappy, gzip, LZ4 raw | Written | pyarrow reads every written file as it reads the original (below) |
 | Writer: nested types, decimals, half floats, dictionary and delta encodings, several pages a chunk, statistics; Zstandard | Next | Zstandard waits for a compressor in Cinch's standard library, which only decodes it |
 | Benchmarks against the `parquet` crate and pyarrow | Written | "Speed" |
 
-**Conformance: all 78 parquet-testing files pyarrow reads, read here, give the same schema
-and the same values** (`python3 infra/run.py --conformance`; 102 files at parquet-testing
-`dd09f358`, 2026-12-14). `conformance/run.py` reads each file with `pqread` and with pyarrow
-23.0.1 (Debian's `python3-pyarrow`) and compares their text; the per-file outcomes land in
-`scratch/conformance/summary.txt`. Two of the 78 count by the file's own documentation, not
-pyarrow's reading: `empty_data_pages_v1` and `_v2`, whose `.md` says a reader must skip the
-empty pages and read 1, 2, 3, which this reader does and pyarrow 23.0.1 does not (it reads no
-rows).
+**Conformance: 83 of the 84 parquet-testing files a reference reads, read here, give the same
+schema and the same values; the 84th uses ALP, which this reader refuses**
+(`python3 infra/run.py --conformance`; 102 files at parquet-testing `dd09f358`, 2026-12-14).
+`conformance/run.py` reads each file with `pqread` and with a reference, and compares their
+text; the per-file outcomes land in `scratch/conformance/summary.txt`. The reference is pyarrow
+23.0.1 (Debian's `python3-pyarrow`), which reads 78 of the files. For a file pyarrow refuses,
+it is the Rust `parquet` crate 60.2.0: `competitors/`' `pq2ipc` writes the crate's reading as
+an Arrow IPC file, which pyarrow reads and prints as it prints its own, so both judges'
+readings take one text form. The crate judges 6: `file_reference`, `file_reference_shapes`,
+`finite_vector_v1`, `finite_vector_v2` and `incorrect_map_schema` agree, and `alp_extended`
+is refused here. Two of pyarrow's 78 count by the file's own documentation, not pyarrow's
+reading: `empty_data_pages_v1` and `_v2`, whose `.md` says a reader must skip the empty pages
+and read 1, 2, 3, which this reader does and pyarrow 23.0.1 does not (it reads no rows).
 
-The 24 files not counted: pyarrow refuses them, so there is nothing to compare with. 15 are
-encrypted (refused here too), `alp_extended` uses ALP (both refuse), and
-`large_string_map.brotli` uses Brotli (refused here; pyarrow refuses nested data in chunked
-output). The other 7 this reader reads but nothing checks yet: `file_reference`,
-`file_reference_shapes`, `finite_vector_v1`, `finite_vector_v2`, `flba12_timestamp`,
-`incorrect_map_schema`, `int32_with_uuid_logical_type`. The Rust crate is their next judge.
+The 18 files not counted, which neither reference reads: 15 are encrypted (refused here too:
+the crate is built without its encryption feature), `large_string_map.brotli` uses Brotli
+(refused here; pyarrow refuses nested data in chunked output, the crate reports an index
+overflow), and two this reader reads that both references refuse as invalid:
+`flba12_timestamp` (a TIMESTAMP annotation on a 12-byte fixed-length binary) and
+`int32_with_uuid_logical_type` (a UUID annotation on INT32). Whether a reader should refuse
+those or read the physical values is not yet settled here; this one reads the physical values.
 
 **The writer: all 212 files written read back the same in pyarrow.** `conformance/write.py`
 (part of `--conformance`) reads each of the 76 files above with this reader (the two
@@ -216,7 +222,7 @@ tree's children (a5). Both were rewritten (a helper function; a `Nat` depth thro
 | `pqwrite.cinch`, `conformance/write.py` | The writer's probe (read a file, write it back), and the run that has pyarrow read what it wrote |
 | `profile.cinch` | Reads a file `K` times and nothing else, for callgrind by hand |
 | `compare.cinch`, `bench/` | The bench: `pages` (decompression alone), `make.py` (the files), `compare.py` (medians and the record), `record.py` (private-runner's portbench copy) |
-| `competitors/` | The `parquet` crate and pyarrow behind a C ABI, as a shared library `compare.cinch` links; built on the VM only |
+| `competitors/` | The `parquet` crate and pyarrow behind a C ABI, as a shared library `compare.cinch` links, and `pq2ipc`, the crate as conformance's second judge; built on the VM only |
 | `infra/` | `run.py`, which runs Cinch on the VM, and `conf.py`, where |
 | `upstream.json` | The third-party pins (parquet-format, parquet-testing), each with its licence and the modules it informs; bench records carry them |
 | `scratch/` | A run's leavings, ignored by git |

@@ -16,6 +16,12 @@ publish = false
 name = "parquet_competitors"
 crate-type = ["cdylib"]
 
+# The conformance run's second judge: the crate's reading of a file pyarrow refuses, written as
+# an Arrow IPC file that pyarrow then reads (src/bin/pq2ipc.rs).
+[[bin]]
+name = "pq2ipc"
+path = "src/bin/pq2ipc.rs"
+
 [dependencies]
 # Apache-2.0. Apache Arrow's Rust Parquet implementation, at the arrow-rs release cinch-arrow's
 # competitors use (60). Its codecs: snap, lz4_flex, flate2 over zlib-rs, brotli are Rust; zstd
@@ -24,6 +30,8 @@ crate-type = ["cdylib"]
 parquet = { version = "60", default-features = false, features = ["arrow", "snap", "zstd", "lz4", "flate2", "flate2-zlib-rs", "brotli"] }
 # Apache-2.0. The arrays the reader yields, for the answer compare.cinch checks.
 arrow-array = "60"
+# Apache-2.0. Arrow's IPC file format, which pq2ipc writes.
+arrow-ipc = "60"
 # MIT. The buffer type the parquet crate reads a file from.
 bytes = "1"
 # MIT OR Apache-2.0. CPython, embedded, to call pyarrow in the same process. A binding over C,

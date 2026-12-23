@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """Read every Parquet file under parquet-testing's data/ with cinch-parquet (`pqread`) and with
-pyarrow, and compare the two readings as text. Runs on the VM, in the build sandbox, from
-`infra/run.py --conformance`.
+a reference reader, and compare the two readings as text. Runs on the VM, in the build
+sandbox, from `infra/run.py --conformance`.
 
-    python3 -I conformance/run.py PQREAD DATA_DIR REPORT_DIR
+    python3 -I conformance/run.py PQREAD DATA_DIR REPORT_DIR [PQ2IPC]
 
-For each file pyarrow reads, the outcome is one of:
+The reference is pyarrow. For a file pyarrow refuses, it is the Rust `parquet` crate when
+PQ2IPC (competitors/src/bin/pq2ipc.rs) is given: the crate's reading, written as an Arrow IPC
+file, which pyarrow reads and prints as it prints its own, so both judges' readings take the
+same text form. Such a file's line names the crate.
+
+For each file a reference reads, the outcome is one of:
   pass     the schema and every value agree;
   values   every value agrees, the type text of some field differs (an extension type, say);
   differs  some value differs: the first differing line is reported;
   refused  pqread stopped with an error, which is reported.
-A file pyarrow cannot read is `not counted`, with whether pqread refused it too. The values
+A file no reference reads is `not counted`, with whether pqread refused it too. The values
 are printed by `value()` below in the form pqread.cinch prints them (its header comment).
 
 Writes REPORT_DIR/summary.txt (one line per file and the counts) and, for each file that
@@ -109,7 +114,21 @@ def field_text(f):
 
 def reference(path):
     """pyarrow's reading of the file, in pqread's text form."""
-    table = pq.read_table(path)
+    return table_text(pq.read_table(path))
+
+
+def crate_reference(pq2ipc, path, scratch):
+    """The parquet crate's reading of the file, in pqread's text form."""
+    run = subprocess.run([pq2ipc, str(path), str(scratch)], capture_output=True, timeout=120, check=False)
+    if run.returncode != 0:
+        raise RuntimeError(run.stderr.decode('utf-8', 'replace').strip()[:100] or f'exit {run.returncode}')
+    with pa.memory_map(str(scratch)) as source:
+        table = pa.ipc.open_file(source).read_all()
+    scratch.unlink()
+    return table_text(table)
+
+
+def table_text(table):
     lines = [f'field {field_text(f)}' for f in table.schema]
     lines.append(f'rows {table.num_rows}')
     for name, col in zip(table.column_names, table.columns):
@@ -119,25 +138,32 @@ def reference(path):
     return '\n'.join(lines) + '\n'
 
 
-def first_difference(ours, theirs):
+def first_difference(ours, theirs, judge):
     a, b = ours.splitlines(), theirs.splitlines()
     for i, (x, y) in enumerate(zip(a, b)):
         if x != y:
-            return f'line {i + 1}: ours {x[:120]!r}, pyarrow {y[:120]!r}'
-    return f'ours has {len(a)} lines, pyarrow {len(b)}'
+            return f'line {i + 1}: ours {x[:120]!r}, {judge} {y[:120]!r}'
+    return f'ours has {len(a)} lines, {judge} {len(b)}'
 
 
 def main():
     pqread, data, report = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+    pq2ipc = sys.argv[4] if len(sys.argv) > 4 else None
     report.mkdir(parents=True, exist_ok=True)
     files = sorted(p for p in data.rglob('*') if p.is_file() and '.parquet' in p.name)
-    rows, counts = [], {}
+    rows, counts, judged = [], {}, {}
     for path in files:
         name = str(path.relative_to(data))
+        judge = 'pyarrow'
         try:
             theirs = DOCUMENTED.get(name) or reference(path)
         except Exception as e:  # noqa: BLE001 -- any refusal by the reference is reported, not raised
-            theirs, why = None, f'{type(e).__name__}: {str(e)[:100]}'
+            theirs, why = None, f'pyarrow: {type(e).__name__}: {str(e)[:100]}'
+            if pq2ipc:
+                try:
+                    theirs, judge = crate_reference(pq2ipc, path, report / 'crate.arrow'), 'parquet-rs'
+                except Exception as e2:  # noqa: BLE001 -- as above
+                    why += f'; parquet-rs: {type(e2).__name__}: {str(e2)[:100]}'
         try:
             run = subprocess.run([pqread, str(path)], capture_output=True, timeout=120, check=False)
             ours, code = run.stdout.decode('utf-8', 'replace'), run.returncode
@@ -145,29 +171,36 @@ def main():
             ours, code = 'error timed out after 120 s', 2
         if theirs is None:
             outcome = 'not counted'
-            detail = f'pyarrow: {why}; ours: ' + ('refused ' + ours.strip()[6:100] if code else 'read it')
+            detail = f'{why}; ours: ' + ('refused ' + ours.strip()[6:100] if code else 'read it')
         elif code != 0:
             outcome, detail = 'refused', ours.strip()[:160] or f'exit {code}'
         elif ours == theirs:
             outcome, detail = 'pass', 'as its documentation gives it; pyarrow differs' if name in DOCUMENTED else ''
+            if judge != 'pyarrow':
+                detail = f'judged by {judge}'
+
         else:
             head = lambda s: [ln for ln in s.splitlines() if not ln.startswith('field ')]  # noqa: E731
             if head(ours) == head(theirs):
                 outcome = 'values'
-                detail = first_difference(ours, theirs)
+                detail = first_difference(ours, theirs, judge)
             else:
                 outcome = 'differs'
-                detail = first_difference('\n'.join(head(ours)), '\n'.join(head(theirs)))
+                detail = first_difference('\n'.join(head(ours)), '\n'.join(head(theirs)), judge)
             safe = name.replace('/', '__')
             (report / f'{safe}.ours').write_text(ours)
             (report / f'{safe}.theirs').write_text(theirs)
         counts[outcome] = counts.get(outcome, 0) + 1
+        if judge != 'pyarrow' and outcome != 'pass':
+            detail = f'judged by {judge}: {detail}'
+        judged[judge] = judged.get(judge, 0) + (theirs is not None)
         rows.append(f'{outcome:12} {name}' + (f'  {detail}' if detail else ''))
     counted = sum(n for o, n in counts.items() if o != 'not counted')
     agree = counts.get('pass', 0) + counts.get('values', 0)
     rows.append('')
-    rows.append(f'{agree} of {counted} files pyarrow reads give the same values ('
-                + ', '.join(f'{o} {n}' for o, n in sorted(counts.items())) + ')')
+    rows.append(f'{agree} of {counted} files a reference reads give the same values ('
+                + ', '.join(f'{o} {n}' for o, n in sorted(counts.items())) + '; judged by '
+                + ', '.join(f'{j} {n}' for j, n in sorted(judged.items())) + ')')
     text = '\n'.join(rows) + '\n'
     (report / 'summary.txt').write_text(text)
     print(text, end='')

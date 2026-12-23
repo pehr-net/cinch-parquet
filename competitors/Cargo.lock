@@ -477,6 +477,7 @@ name = "parquet-competitors"
 version = "0.1.0"
 dependencies = [
  "arrow-array",
+ "arrow-ipc",
  "bytes",
  "parquet",
  "pyo3",
