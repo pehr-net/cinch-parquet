@@ -8,6 +8,9 @@
 -- order, as Arrow C++ does. LZO and Brotli have no Cinch decoder and are
 -- refused.
 --
+-- Upstream (upstream.json): apache/parquet-format apache-parquet-format-2.14.0 at 04d56f291,
+-- Compression.md.
+--
 -- A decoded page must come to exactly the size its header states; any other
 -- size is refused, as corrupt.
 

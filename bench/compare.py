@@ -60,6 +60,7 @@ def main():
             {"opt": args.opt, "lto": args.lto, "driver": "cinch-project"}, implementations(), WARMUP,
             "the Cinch runtime's monotonic clock (cinch_clock_monotonic_ns) around one call",
             port_commit=args.port_commit,
+            upstreams=record.upstreams(HERE.parent / "upstream.json"),
             notes="One table of 1,000,000 rows in row groups of 131,072 (bench/make.py: int64, nullable "
                   "int32, double, string, dictionary string, list<int32>), written by pyarrow once per codec. "
                   "read:CODEC reads the file from memory into Arrow, one batch per row group; the answer adds "

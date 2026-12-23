@@ -4,6 +4,9 @@
 -- omits takes the value parquet.thrift's readers take for it (`-1` where it
 -- has no default and none is needed).
 --
+-- Upstream (upstream.json): apache/parquet-format apache-parquet-format-2.14.0 at 04d56f291,
+-- src/main/thrift/parquet.thrift.
+--
 -- A schema element's logical type is kept as its Thrift union (`logical`),
 -- which `parquet/schema` reads: the variant is the one field the union holds.
 

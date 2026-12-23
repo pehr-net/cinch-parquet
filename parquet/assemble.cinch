@@ -1,5 +1,8 @@
 -- | Leaves into Arrow arrays: the record shredding undone.
 --
+-- Upstream (upstream.json): apache/parquet-format apache-parquet-format-2.14.0 at 04d56f291,
+-- README.md.
+--
 -- Each node's array is read off the levels of its first leaf. A level entry
 -- `i` of that leaf is a slot of the node when `rep[i] <= R` and
 -- `def[i] >= E`, for the `(E, R)` the node is asked for: the root asks its

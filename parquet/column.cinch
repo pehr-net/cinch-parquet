@@ -2,6 +2,9 @@
 -- chunk's levels and its values, in Parquet's terms still (`Leaf`);
 -- `parquet/assemble` turns leaves into Arrow arrays.
 --
+-- Upstream (upstream.json): apache/parquet-format apache-parquet-format-2.14.0 at 04d56f291,
+-- src/main/thrift/parquet.thrift, Encodings.md, README.md.
+--
 -- A leaf holds every level of the chunk, one byte each (`defs`, `reps`;
 -- empty when the column's maximum level is 0, so every level is 0), and its
 -- non-null values in order: fixed-width ones packed `width` bytes each in

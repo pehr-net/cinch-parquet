@@ -1,5 +1,8 @@
 -- | The schema as a tree, and the Arrow type each node reads as.
 --
+-- Upstream (upstream.json): apache/parquet-format apache-parquet-format-2.14.0 at 04d56f291,
+-- src/main/thrift/parquet.thrift, LogicalTypes.md.
+--
 -- The footer gives the schema flat, depth first, each group with its number
 -- of children. `schema-tree` rebuilds the tree and gives every node its
 -- definition level `sdef` (the optional and repeated nodes from the root to

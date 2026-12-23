@@ -217,5 +217,6 @@ tree's children (a5). Both were rewritten (a helper function; a `Nat` depth thro
 | `profile.cinch` | Reads a file `K` times and nothing else, for callgrind by hand |
 | `compare.cinch`, `bench/` | The bench: `pages` (decompression alone), `make.py` (the files), `compare.py` (medians and the record), `record.py` (private-runner's portbench copy) |
 | `competitors/` | The `parquet` crate and pyarrow behind a C ABI, as a shared library `compare.cinch` links; built on the VM only |
-| `infra/` | `run.py`, which runs Cinch on the VM, and `conf.py`, where and against which pins |
+| `infra/` | `run.py`, which runs Cinch on the VM, and `conf.py`, where |
+| `upstream.json` | The third-party pins (parquet-format, parquet-testing), each with its licence and the modules it informs; bench records carry them |
 | `scratch/` | A run's leavings, ignored by git |
