@@ -222,7 +222,7 @@ tree's children (a5). Both were rewritten (a helper function; a `Nat` depth thro
 | `parquet/write.cinch` | The writer: `write-parquet`, Thrift's compact protocol written, pages and the footer |
 | `pqread.cinch`, `conformance/run.py` | The conformance reader, and the run that compares it with pyarrow |
 | `pqwrite.cinch`, `conformance/write.py` | The writer's probe (read a file, write it back), and the run that has pyarrow read what it wrote |
-| `profile.cinch` | Reads a file `K` times and nothing else, for callgrind by hand |
+| `profile.cinch` | Reads a file `K` times and nothing else, for a profiler (the `profile` step) |
 | `compare.cinch`, `bench/` | The bench: `pages` (decompression alone), `make.py` (the files), `compare.py` (medians and the record), `record.py` (private-runner's portbench copy) |
 | `competitors/` | The `parquet` crate and pyarrow behind a C ABI, as a shared library `compare.cinch` links, and `pq2ipc`, the crate as conformance's second judge; built on the VM only |
 | `port.json`, `steps/` | What ships to the machine set aside for Cinch, and the steps run there |
