@@ -37,6 +37,11 @@ import parquet/schema
 
 export assemble-column, leaf-nodes
 
+-- The loops below store with the bytes primitives directly, each under its own bound, rather
+-- than through parquet/bytes' `set-u8`, `set-le32` and `set-le64`: Stage 3 passes a `Bytes` to
+-- a function that stores into it as owned, so each such call costs a reference-count increment
+-- and decrement (Cinch's friction log, item 43). Stores outside loops use the helpers.
+
 -- | The leaves of a tree, in column order.
 leaf-nodes: SNode -> List SNode
 leaf-nodes n = reverse (leaves-at 64 n Nil)
@@ -104,10 +109,14 @@ valid-flat: Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> Nat -> I64
 valid-flat defs md nd bits i valid k =
   if k == 0 then valid
     else if eq-i64 (bit-and-i64 i 7) 0 && 8 <= k && eq-i64 md nd && eq-i64 (le64-at defs i) (wrapping-mul-i64 md 72340172838076673) then
-      let _ = set-u8 bits (wrapping-shr-i64 i 3) 255 in
+      let put-i = (wrapping-shr-i64 i 3) in
+      let put-v = 255 in
+      let _ = if 0 <= put-i && put-i < bytes-len-i64 bits then bytes-set-u8-at bits put-i (wrapping-i64-to-u8 put-v) else () in
       valid-flat defs md nd bits (wrapping-add-i64 i 8) (wrapping-add-i64 valid 8) (k - 8)
     else if nd <= lv-def defs md i then
-      let _ = set-bit bits i in
+      let bit-at = wrapping-shr-i64 i 3 in
+      let bit-v = bit-or-i64 (u8-at bits bit-at) (wrapping-shl-i64 1 (wrapping-i64-to-u32 (bit-and-i64 i 7))) in
+      let _ = if 0 <= bit-at && bit-at < bytes-len-i64 bits then bytes-set-u8-at bits bit-at (wrapping-i64-to-u8 bit-v) else () in
       valid-flat defs md nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 valid 1) (k - 1)
     else valid-flat defs md nd bits (wrapping-add-i64 i 1) valid (k - 1)
 
@@ -116,7 +125,9 @@ valid-bits defs reps md mr e r nd bits i s valid k =
   if k == 0 then valid
     else if lv-slot defs reps mr e r i then
       if nd <= lv-def defs md i then
-          let _ = set-bit bits s in
+          let bit-at = wrapping-shr-i64 s 3 in
+          let bit-v = bit-or-i64 (u8-at bits bit-at) (wrapping-shl-i64 1 (wrapping-i64-to-u32 (bit-and-i64 s 7))) in
+          let _ = if 0 <= bit-at && bit-at < bytes-len-i64 bits then bytes-set-u8-at bits bit-at (wrapping-i64-to-u8 bit-v) else () in
           valid-bits defs reps md mr e r nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) (wrapping-add-i64 valid 1) (k - 1)
         else valid-bits defs reps md mr e r nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) valid (k - 1)
     else valid-bits defs reps md mr e r nd bits (wrapping-add-i64 i 1) s valid (k - 1)
@@ -127,7 +138,9 @@ list-offsets: Leaf -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes
 list-offsets l e r e2 r2 n =
   let offs = bytes-new (nat-of (wrapping-mul-i64 4 (wrapping-add-i64 n 1))) in
   let total = offsets-go l.defs l.reps l.maxrep e r e2 r2 offs 0 0 0 (nat-of l.lcount) in
-  let _ = set-le32 offs (wrapping-mul-i64 4 n) total in
+  let put-i = (wrapping-mul-i64 4 n) in
+  let put-v = total in
+  let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 offs) 4 then bytes-store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
   offs
 
 offsets-go: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> I64
@@ -284,7 +297,9 @@ offsets-of defs reps md mr e r loffs offs i o v k =
   if k == 0 then ()
     else if lv-slot defs reps mr e r i then
       let v2 = if eq-i64 (lv-def defs md i) md then wrapping-add-i64 v 4 else v in
-      let _ = set-le32 offs o (le32-at loffs v2) in
+      let put-i = o in
+      let put-v = (le32-at loffs v2) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 offs) 4 then bytes-store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
       offsets-of defs reps md mr e r loffs offs (wrapping-add-i64 i 1) (wrapping-add-i64 o 4) v2 (k - 1)
     else offsets-of defs reps md mr e r loffs offs (wrapping-add-i64 i 1) o v (k - 1)
 
@@ -330,7 +345,16 @@ spread-go l e r c out i s v k =
   if k == 0 then ()
     else if lv-slot l.defs l.reps l.maxrep e r i then
       if eq-i64 (def-at l i) l.maxdef then
-          let _ = put l c out s v in
+          let w = c.ow in
+          let _ = if eq-i64 c.mode 0 && eq-i64 w 4 then
+                    let x = le32-at l.vals (wrapping-mul-i64 v 4) in
+                    let o = wrapping-mul-i64 s 4 in
+                    if 0 <= o && o <= wrapping-sub-i64 (bytes-len-i64 out) 4 then bytes-store-le32-at out o (wrapping-i64-to-u32 x) else ()
+                  else if eq-i64 c.mode 0 && eq-i64 w 8 then
+                    let x = le64-at l.vals (wrapping-mul-i64 v 8) in
+                    let o = wrapping-mul-i64 s 8 in
+                    if 0 <= o && o <= wrapping-sub-i64 (bytes-len-i64 out) 8 then bytes-store-le64-at out o (wrapping-i64-to-u64 x) else ()
+                  else put l c out s v in
           spread-go l e r c out (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) (wrapping-add-i64 v 1) (k - 1)
         else spread-go l e r c out (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) v (k - 1)
     else spread-go l e r c out (wrapping-add-i64 i 1) s v (k - 1)
@@ -362,14 +386,18 @@ put l c out s v =
 -- | `x` as `ow` bytes of little-endian two's complement at `at`.
 sign-fill: Bytes -> I64 -> I64 -> I64 -> Unit
 sign-fill out at ow x =
-  let _ = set-le64 out at x in
+  let put-i = at in
+  let put-v = x in
+  let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 out) 8 then bytes-store-le64-at out put-i (wrapping-i64-to-u64 put-v) else () in
   fill-byte out (wrapping-add-i64 at 8) (if x < 0 then 255 else 0) (nat-of (wrapping-sub-i64 ow 8))
 
 fill-byte: Bytes -> I64 -> I64 -> Nat -> Unit
 fill-byte out at b k =
   if k == 0 then ()
     else
-      let _ = set-u8 out at b in
+      let put-i = at in
+      let put-v = b in
+      let _ = if 0 <= put-i && put-i < bytes-len-i64 out then bytes-set-u8-at out put-i (wrapping-i64-to-u8 put-v) else () in
       fill-byte out (wrapping-add-i64 at 1) b (k - 1)
 
 -- | `len` big-endian bytes from `src` at `p`, written as `ow` little-endian

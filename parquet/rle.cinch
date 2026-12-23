@@ -19,6 +19,11 @@ import parquet/bytes
 
 export uvarint, bits-at, put-slot, unpack-bits, rle-decode, dbp-decode, dbp-header
 
+-- The loops below store with the bytes primitives directly, each under its own bound, rather
+-- than through parquet/bytes' `set-u8`, `set-le32` and `set-le64`: Stage 3 passes a `Bytes` to
+-- a function that stores into it as owned, so each such call costs a reference-count increment
+-- and decrement (Cinch's friction log, item 43). Stores outside loops use the helpers.
+
 -- | The unsigned varint at `pos`, before `end`, and the position after it;
 -- the position is -1 when it does not end in time.
 uvarint: Bytes -> I64 -> I64 -> (I64, I64)
@@ -107,14 +112,30 @@ eights-u8 src p bw mask dst at k =
   if k == 0 then ()
     else
       let word = bits-at src p in
-      let _ = set-u8 dst at (eighth word bw mask 0) in
-      let _ = set-u8 dst (wrapping-add-i64 at 1) (eighth word bw mask 1) in
-      let _ = set-u8 dst (wrapping-add-i64 at 2) (eighth word bw mask 2) in
-      let _ = set-u8 dst (wrapping-add-i64 at 3) (eighth word bw mask 3) in
-      let _ = set-u8 dst (wrapping-add-i64 at 4) (eighth word bw mask 4) in
-      let _ = set-u8 dst (wrapping-add-i64 at 5) (eighth word bw mask 5) in
-      let _ = set-u8 dst (wrapping-add-i64 at 6) (eighth word bw mask 6) in
-      let _ = set-u8 dst (wrapping-add-i64 at 7) (eighth word bw mask 7) in
+      let put-i = at in
+      let put-v = (eighth word bw mask 0) in
+      let _ = if 0 <= put-i && put-i < bytes-len-i64 dst then bytes-set-u8-at dst put-i (wrapping-i64-to-u8 put-v) else () in
+      let put-i = (wrapping-add-i64 at 1) in
+      let put-v = (eighth word bw mask 1) in
+      let _ = if 0 <= put-i && put-i < bytes-len-i64 dst then bytes-set-u8-at dst put-i (wrapping-i64-to-u8 put-v) else () in
+      let put-i = (wrapping-add-i64 at 2) in
+      let put-v = (eighth word bw mask 2) in
+      let _ = if 0 <= put-i && put-i < bytes-len-i64 dst then bytes-set-u8-at dst put-i (wrapping-i64-to-u8 put-v) else () in
+      let put-i = (wrapping-add-i64 at 3) in
+      let put-v = (eighth word bw mask 3) in
+      let _ = if 0 <= put-i && put-i < bytes-len-i64 dst then bytes-set-u8-at dst put-i (wrapping-i64-to-u8 put-v) else () in
+      let put-i = (wrapping-add-i64 at 4) in
+      let put-v = (eighth word bw mask 4) in
+      let _ = if 0 <= put-i && put-i < bytes-len-i64 dst then bytes-set-u8-at dst put-i (wrapping-i64-to-u8 put-v) else () in
+      let put-i = (wrapping-add-i64 at 5) in
+      let put-v = (eighth word bw mask 5) in
+      let _ = if 0 <= put-i && put-i < bytes-len-i64 dst then bytes-set-u8-at dst put-i (wrapping-i64-to-u8 put-v) else () in
+      let put-i = (wrapping-add-i64 at 6) in
+      let put-v = (eighth word bw mask 6) in
+      let _ = if 0 <= put-i && put-i < bytes-len-i64 dst then bytes-set-u8-at dst put-i (wrapping-i64-to-u8 put-v) else () in
+      let put-i = (wrapping-add-i64 at 7) in
+      let put-v = (eighth word bw mask 7) in
+      let _ = if 0 <= put-i && put-i < bytes-len-i64 dst then bytes-set-u8-at dst put-i (wrapping-i64-to-u8 put-v) else () in
       eights-u8 src (wrapping-add-i64 p bw) bw mask dst (wrapping-add-i64 at 8) (k - 1)
 
 eights-u32: Bytes -> I64 -> I64 -> I64 -> Bytes -> I64 -> Nat -> Unit
@@ -122,14 +143,30 @@ eights-u32 src p bw mask dst o k =
   if k == 0 then ()
     else
       let word = bits-at src p in
-      let _ = set-le32 dst o (eighth word bw mask 0) in
-      let _ = set-le32 dst (wrapping-add-i64 o 4) (eighth word bw mask 1) in
-      let _ = set-le32 dst (wrapping-add-i64 o 8) (eighth word bw mask 2) in
-      let _ = set-le32 dst (wrapping-add-i64 o 12) (eighth word bw mask 3) in
-      let _ = set-le32 dst (wrapping-add-i64 o 16) (eighth word bw mask 4) in
-      let _ = set-le32 dst (wrapping-add-i64 o 20) (eighth word bw mask 5) in
-      let _ = set-le32 dst (wrapping-add-i64 o 24) (eighth word bw mask 6) in
-      let _ = set-le32 dst (wrapping-add-i64 o 28) (eighth word bw mask 7) in
+      let put-i = o in
+      let put-v = (eighth word bw mask 0) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
+      let put-i = (wrapping-add-i64 o 4) in
+      let put-v = (eighth word bw mask 1) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
+      let put-i = (wrapping-add-i64 o 8) in
+      let put-v = (eighth word bw mask 2) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
+      let put-i = (wrapping-add-i64 o 12) in
+      let put-v = (eighth word bw mask 3) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
+      let put-i = (wrapping-add-i64 o 16) in
+      let put-v = (eighth word bw mask 4) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
+      let put-i = (wrapping-add-i64 o 20) in
+      let put-v = (eighth word bw mask 5) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
+      let put-i = (wrapping-add-i64 o 24) in
+      let put-v = (eighth word bw mask 6) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
+      let put-i = (wrapping-add-i64 o 28) in
+      let put-v = (eighth word bw mask 7) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
       eights-u32 src (wrapping-add-i64 p bw) bw mask dst (wrapping-add-i64 o 32) (k - 1)
 
 -- One loop per slot width, so the width is not tested per value.
@@ -137,21 +174,27 @@ unpack-u8: Bytes -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> Nat -> Unit
 unpack-u8 src base bw mask dst at j k =
   if k == 0 then ()
     else
-      let _ = set-u8 dst (wrapping-add-i64 at j) (packed-at src base bw mask j) in
+      let put-i = (wrapping-add-i64 at j) in
+      let put-v = (packed-at src base bw mask j) in
+      let _ = if 0 <= put-i && put-i < bytes-len-i64 dst then bytes-set-u8-at dst put-i (wrapping-i64-to-u8 put-v) else () in
       unpack-u8 src base bw mask dst at (wrapping-add-i64 j 1) (k - 1)
 
 unpack-u32: Bytes -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> Nat -> Unit
 unpack-u32 src base bw mask dst at j k =
   if k == 0 then ()
     else
-      let _ = set-le32 dst at (packed-at src base bw mask j) in
+      let put-i = at in
+      let put-v = (packed-at src base bw mask j) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
       unpack-u32 src base bw mask dst (wrapping-add-i64 at 4) (wrapping-add-i64 j 1) (k - 1)
 
 unpack-u64: Bytes -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> Nat -> Unit
 unpack-u64 src base bw mask dst at j k =
   if k == 0 then ()
     else
-      let _ = set-le64 dst at (packed-at src base bw mask j) in
+      let put-i = at in
+      let put-v = (packed-at src base bw mask j) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 8 then bytes-store-le64-at dst put-i (wrapping-i64-to-u64 put-v) else () in
       unpack-u64 src base bw mask dst (wrapping-add-i64 at 8) (wrapping-add-i64 j 1) (k - 1)
 
 -- | `k` slots of `w` bytes from slot `s` set to `v`, eight bytes a store where the run
@@ -176,7 +219,9 @@ fill-words: Bytes -> I64 -> I64 -> Nat -> Unit
 fill-words dst at pattern k =
   if k == 0 then ()
     else
-      let _ = set-le64 dst at pattern in
+      let put-i = at in
+      let put-v = pattern in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 8 then bytes-store-le64-at dst put-i (wrapping-i64-to-u64 put-v) else () in
       fill-words dst (wrapping-add-i64 at 8) pattern (k - 1)
 
 fill-slots: Bytes -> I64 -> I64 -> I64 -> Nat -> Unit

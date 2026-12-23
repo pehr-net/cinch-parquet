@@ -40,6 +40,11 @@ import parquet/rle
 
 export Leaf (..), read-chunk, phys-width, chunk-start, chunk-pages
 
+-- The loops below store with the bytes primitives directly, each under its own bound, rather
+-- than through parquet/bytes' `set-u8`, `set-le32` and `set-le64`: Stage 3 passes a `Bytes` to
+-- a function that stores into it as owned, so each such call costs a reference-count increment
+-- and decrement (Cinch's friction log, item 43). Stores outside loops use the helpers.
+
 data Leaf = {
   lcount: I64, maxdef: I64, maxrep: I64, defs: Bytes, reps: Bytes,
   nv: I64, width: I64, ptype: I64, vals: Bytes, offs: Bytes, data: Bytes
@@ -317,8 +322,24 @@ plain-copy buf pos body p offs o k =
     else
       let len = le32-at body p in
       let next = wrapping-add-i64 pos len in
-      let _ = copy-short buf pos body (wrapping-add-i64 p 4) len in
-      let _ = set-le32 offs o next in
+      let from = wrapping-add-i64 p 4 in
+      let cnd = bytes-len-i64 buf in
+      let cns = bytes-len-i64 body in
+      let _ = if 0 <= len && len <= 16 && 0 <= pos && pos <= wrapping-sub-i64 cnd 16 && 0 <= from && from <= wrapping-sub-i64 cns 16 then
+                let lo = bytes-load-le64-at body from in
+                let _ = bytes-store-le64-at buf pos lo in
+                let d8 = wrapping-add-i64 pos 8 in
+                let s8 = wrapping-add-i64 from 8 in
+                if 8 < len && 0 <= d8 && 0 <= s8 && d8 <= wrapping-sub-i64 cnd 8 && s8 <= wrapping-sub-i64 cns 8 then
+                    let hi = bytes-load-le64-at body s8 in
+                    bytes-store-le64-at buf d8 hi
+                  else ()
+              else
+                let _ = copy-into buf pos body from len in
+                () in
+      let put-i = o in
+      let put-v = next in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 offs) 4 then bytes-store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
       plain-copy buf next body (wrapping-add-i64 (wrapping-add-i64 p 4) len) offs (wrapping-add-i64 o 4) (k - 1)
 
 with-data: Acc -> Bytes -> Acc
@@ -351,7 +372,9 @@ gather-le32 out o dv dn idx q k =
       let i = le32-at idx q in
       if dn <= i then False
         else
-          let _ = set-le32 out o (le32-at dv (wrapping-mul-i64 i 4)) in
+          let put-i = o in
+          let put-v = (le32-at dv (wrapping-mul-i64 i 4)) in
+          let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 out) 4 then bytes-store-le32-at out put-i (wrapping-i64-to-u32 put-v) else () in
           gather-le32 out (wrapping-add-i64 o 4) dv dn idx (wrapping-add-i64 q 4) (k - 1)
 
 gather-le64: Bytes -> I64 -> Bytes -> I64 -> Bytes -> I64 -> Nat -> Bool
@@ -409,8 +432,23 @@ gather-copy buf pos doffs ddata idx offs o q k =
       let st = le32-at doffs (wrapping-mul-i64 4 i) in
       let len = wrapping-sub-i64 (le32-at doffs (wrapping-mul-i64 4 (wrapping-add-i64 i 1))) st in
       let next = wrapping-add-i64 pos len in
-      let _ = copy-short buf pos ddata st len in
-      let _ = set-le32 offs o next in
+      let cnd = bytes-len-i64 buf in
+      let cns = bytes-len-i64 ddata in
+      let _ = if 0 <= len && len <= 16 && 0 <= pos && pos <= wrapping-sub-i64 cnd 16 && 0 <= st && st <= wrapping-sub-i64 cns 16 then
+                let lo = bytes-load-le64-at ddata st in
+                let _ = bytes-store-le64-at buf pos lo in
+                let d8 = wrapping-add-i64 pos 8 in
+                let s8 = wrapping-add-i64 st 8 in
+                if 8 < len && 0 <= d8 && 0 <= s8 && d8 <= wrapping-sub-i64 cnd 8 && s8 <= wrapping-sub-i64 cns 8 then
+                    let hi = bytes-load-le64-at ddata s8 in
+                    bytes-store-le64-at buf d8 hi
+                  else ()
+              else
+                let _ = copy-into buf pos ddata st len in
+                () in
+      let put-i = o in
+      let put-v = next in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 offs) 4 then bytes-store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
       gather-copy buf next doffs ddata idx offs (wrapping-add-i64 o 4) (wrapping-add-i64 q 4) (k - 1)
 
 -- | DELTA_LENGTH_BYTE_ARRAY: the lengths, DELTA_BINARY_PACKED, then the bytes.
@@ -489,5 +527,7 @@ unsplit-one: Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
 unsplit-one body p count out at i b k =
   if k == 0 then ()
     else
-      let _ = set-u8 out (wrapping-add-i64 at b) (u8-at body (wrapping-add-i64 p (wrapping-add-i64 (wrapping-mul-i64 b count) i))) in
+      let put-i = (wrapping-add-i64 at b) in
+      let put-v = (u8-at body (wrapping-add-i64 p (wrapping-add-i64 (wrapping-mul-i64 b count) i))) in
+      let _ = if 0 <= put-i && put-i < bytes-len-i64 out then bytes-set-u8-at out put-i (wrapping-i64-to-u8 put-v) else () in
       unsplit-one body p count out at i (wrapping-add-i64 b 1) (k - 1)
