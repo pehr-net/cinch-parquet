@@ -1,0 +1,17 @@
+# Cinch build output, should a run's tree ever be copied back: interfaces, packed archives,
+# LLVM IR, executables. Rust's target directory, should competitors/ ever be built here.
+build/
+*.ll
+/main
+/competitors/target/
+
+# Editor litter (vim swap files of every letter, not only .swp, and backups).
+.*.sw?
+*~
+
+# A run's leavings (scratch/README.md says what goes here).
+/scratch/*
+!/scratch/README.md
+
+# Python caches of infra/'s and conformance/'s scripts.
+__pycache__/

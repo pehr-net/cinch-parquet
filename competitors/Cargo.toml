@@ -1,0 +1,25 @@
+# The library cinch-parquet competes with in Rust, the `parquet` crate's Arrow reader, running
+# the workloads this repository's benches run, as the program `parquet-competitors`
+# (src/main.rs) that bench/compare.py times beside bench.cinch and pyarrow. Built and run on
+# the VM only.
+[package]
+name = "parquet-competitors"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone: this crate is not part of any enclosing workspace.
+[workspace]
+
+[dependencies]
+# Apache-2.0. Apache Arrow's Rust Parquet implementation, at the arrow-rs release cinch-arrow's
+# competitors use (60). Its codecs: snap, lz4_flex, flate2 (miniz_oxide), brotli are Rust; zstd
+# is a binding over the C library, since the crate offers no Rust-native Zstandard backend,
+# and the reference must read the zstd-compressed files.
+parquet = { version = "60", default-features = false, features = ["arrow", "snap", "zstd", "lz4", "flate2", "brotli"] }
+# Apache-2.0. The arrays the reader yields, for summing columns as bench.cinch does.
+arrow-array = "60"
+arrow-schema = "60"
+
+[profile.release]
+panic = "abort"
