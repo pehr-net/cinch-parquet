@@ -109,11 +109,13 @@ valid-flat: Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> Nat -> I64
 valid-flat defs md nd bits i valid k =
   if k == 0 then valid
     else if eq-i64 (bit-and-i64 i 7) 0 && 8 <= k && eq-i64 md nd && eq-i64 (le64-at defs i) (wrapping-mul-i64 md 72340172838076673) then
+      -- inline store, friction 43: back to the helper once patched
       let put-i = (wrapping-shr-i64 i 3) in
       let put-v = 255 in
       let _ = if 0 <= put-i && put-i < bytes-len-i64 bits then bytes-set-u8-at bits put-i (wrapping-i64-to-u8 put-v) else () in
       valid-flat defs md nd bits (wrapping-add-i64 i 8) (wrapping-add-i64 valid 8) (k - 8)
     else if nd <= lv-def defs md i then
+      -- inline store, friction 43: back to the helper once patched
       let bit-at = wrapping-shr-i64 i 3 in
       let bit-v = bit-or-i64 (u8-at bits bit-at) (wrapping-shl-i64 1 (wrapping-i64-to-u32 (bit-and-i64 i 7))) in
       let _ = if 0 <= bit-at && bit-at < bytes-len-i64 bits then bytes-set-u8-at bits bit-at (wrapping-i64-to-u8 bit-v) else () in
@@ -125,6 +127,7 @@ valid-bits defs reps md mr e r nd bits i s valid k =
   if k == 0 then valid
     else if lv-slot defs reps mr e r i then
       if nd <= lv-def defs md i then
+          -- inline store, friction 43: back to the helper once patched
           let bit-at = wrapping-shr-i64 s 3 in
           let bit-v = bit-or-i64 (u8-at bits bit-at) (wrapping-shl-i64 1 (wrapping-i64-to-u32 (bit-and-i64 s 7))) in
           let _ = if 0 <= bit-at && bit-at < bytes-len-i64 bits then bytes-set-u8-at bits bit-at (wrapping-i64-to-u8 bit-v) else () in
@@ -138,6 +141,7 @@ list-offsets: Leaf -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes
 list-offsets l e r e2 r2 n =
   let offs = bytes-new (nat-of (wrapping-mul-i64 4 (wrapping-add-i64 n 1))) in
   let total = offsets-go l.defs l.reps l.maxrep e r e2 r2 offs 0 0 0 (nat-of l.lcount) in
+  -- inline store, friction 43: back to the helper once patched
   let put-i = (wrapping-mul-i64 4 n) in
   let put-v = total in
   let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 offs) 4 then bytes-store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
@@ -297,6 +301,7 @@ offsets-of defs reps md mr e r loffs offs i o v k =
   if k == 0 then ()
     else if lv-slot defs reps mr e r i then
       let v2 = if eq-i64 (lv-def defs md i) md then wrapping-add-i64 v 4 else v in
+      -- inline store, friction 43: back to the helper once patched
       let put-i = o in
       let put-v = (le32-at loffs v2) in
       let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 offs) 4 then bytes-store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
@@ -346,6 +351,7 @@ spread-go l e r c out i s v k =
     else if lv-slot l.defs l.reps l.maxrep e r i then
       if eq-i64 (def-at l i) l.maxdef then
           let w = c.ow in
+          -- inline store, friction 43: back to the helper once patched
           let _ = if eq-i64 c.mode 0 && eq-i64 w 4 then
                     let x = le32-at l.vals (wrapping-mul-i64 v 4) in
                     let o = wrapping-mul-i64 s 4 in
@@ -386,6 +392,7 @@ put l c out s v =
 -- | `x` as `ow` bytes of little-endian two's complement at `at`.
 sign-fill: Bytes -> I64 -> I64 -> I64 -> Unit
 sign-fill out at ow x =
+  -- inline store, friction 43: back to the helper once patched
   let put-i = at in
   let put-v = x in
   let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 out) 8 then bytes-store-le64-at out put-i (wrapping-i64-to-u64 put-v) else () in
@@ -395,6 +402,7 @@ fill-byte: Bytes -> I64 -> I64 -> Nat -> Unit
 fill-byte out at b k =
   if k == 0 then ()
     else
+      -- inline store, friction 43: back to the helper once patched
       let put-i = at in
       let put-v = b in
       let _ = if 0 <= put-i && put-i < bytes-len-i64 out then bytes-set-u8-at out put-i (wrapping-i64-to-u8 put-v) else () in

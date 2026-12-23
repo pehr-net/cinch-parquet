@@ -165,8 +165,18 @@ levels body p end maxl n dst at =
 present: Bytes -> I64 -> I64 -> I64 -> I64 -> Nat -> I64
 present defs maxdef at i acc k =
   if k == 0 then acc
-    else present defs maxdef at (wrapping-add-i64 i 1)
-      (if eq-i64 (u8-at defs (wrapping-add-i64 at i)) maxdef then wrapping-add-i64 acc 1 else acc) (k - 1)
+    else
+      let j = wrapping-add-i64 at i in
+      if 8 <= k && 0 <= maxdef && maxdef < 256 && 0 <= j && j <= wrapping-sub-i64 (bytes-len-i64 defs) 8 then
+          -- Eight levels a word: the bytes equal to `maxdef` are the zero bytes of `x`, and a
+          -- byte is nonzero exactly when its high bit is set in `nz`.
+          let w = wrapping-u64-to-i64 (bytes-load-le64-at defs j) in
+          let x = bit-xor-i64 w (wrapping-mul-i64 maxdef 72340172838076673) in
+          let nz = bit-or-i64 (wrapping-add-i64 (bit-and-i64 x 9187201950435737471) 9187201950435737471) x in
+          let differ = u32-to-i64 (count-ones-i64 (bit-and-i64 nz (bit-not-i64 9187201950435737471))) in
+          present defs maxdef at (wrapping-add-i64 i 8) (wrapping-add-i64 acc (wrapping-sub-i64 8 differ)) (k - 8)
+        else present defs maxdef at (wrapping-add-i64 i 1)
+          (if eq-i64 (u8-at defs j) maxdef then wrapping-add-i64 acc 1 else acc) (k - 1)
 
 page-v1: Acc -> Bytes -> PageHeader -> I64 -> I64 -> I64 -> I64 -> I64 -> Option Acc -> Result String Acc
 page-v1 acc body h ptype w maxdef maxrep total dict =
@@ -323,6 +333,7 @@ plain-copy buf pos body p offs o k =
       let len = le32-at body p in
       let next = wrapping-add-i64 pos len in
       let from = wrapping-add-i64 p 4 in
+      -- inline store, friction 43: back to the helper once patched
       let cnd = bytes-len-i64 buf in
       let cns = bytes-len-i64 body in
       let _ = if 0 <= len && len <= 16 && 0 <= pos && pos <= wrapping-sub-i64 cnd 16 && 0 <= from && from <= wrapping-sub-i64 cns 16 then
@@ -337,6 +348,7 @@ plain-copy buf pos body p offs o k =
               else
                 let _ = copy-into buf pos body from len in
                 () in
+      -- inline store, friction 43: back to the helper once patched
       let put-i = o in
       let put-v = next in
       let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 offs) 4 then bytes-store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
@@ -372,6 +384,7 @@ gather-le32 out o dv dn idx q k =
       let i = le32-at idx q in
       if dn <= i then False
         else
+          -- inline store, friction 43: back to the helper once patched
           let put-i = o in
           let put-v = (le32-at dv (wrapping-mul-i64 i 4)) in
           let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 out) 4 then bytes-store-le32-at out put-i (wrapping-i64-to-u32 put-v) else () in
@@ -432,6 +445,7 @@ gather-copy buf pos doffs ddata idx offs o q k =
       let st = le32-at doffs (wrapping-mul-i64 4 i) in
       let len = wrapping-sub-i64 (le32-at doffs (wrapping-mul-i64 4 (wrapping-add-i64 i 1))) st in
       let next = wrapping-add-i64 pos len in
+      -- inline store, friction 43: back to the helper once patched
       let cnd = bytes-len-i64 buf in
       let cns = bytes-len-i64 ddata in
       let _ = if 0 <= len && len <= 16 && 0 <= pos && pos <= wrapping-sub-i64 cnd 16 && 0 <= st && st <= wrapping-sub-i64 cns 16 then
@@ -446,6 +460,7 @@ gather-copy buf pos doffs ddata idx offs o q k =
               else
                 let _ = copy-into buf pos ddata st len in
                 () in
+      -- inline store, friction 43: back to the helper once patched
       let put-i = o in
       let put-v = next in
       let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 offs) 4 then bytes-store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
@@ -527,6 +542,7 @@ unsplit-one: Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
 unsplit-one body p count out at i b k =
   if k == 0 then ()
     else
+      -- inline store, friction 43: back to the helper once patched
       let put-i = (wrapping-add-i64 at b) in
       let put-v = (u8-at body (wrapping-add-i64 p (wrapping-add-i64 (wrapping-mul-i64 b count) i))) in
       let _ = if 0 <= put-i && put-i < bytes-len-i64 out then bytes-set-u8-at out put-i (wrapping-i64-to-u8 put-v) else () in
