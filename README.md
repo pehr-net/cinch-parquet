@@ -163,7 +163,7 @@ table shape: what it tells is where the time goes, not how other files will fare
   cinch-flatbuffers does (its README, "Working here"): `compare.cinch` calls the Rust crate
   and pyarrow through `competitors/`, a C-ABI shared library, times each on one clock, and
   requires the same answer from all three.
-- **Friction goes to cinch-arrow's log**, through the hub session that owns it.
+- **Friction goes to `friction.md` in cinch-patch-series**, through the hub session that keeps it.
 - **Licence.** Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). parquet-testing is
   Apache-2.0 (its `LICENSE.txt` at the pin), read on the VM and never copied here.
 - **Where it lives.** `origin` is `https://github.com/pehr-net/cinch-parquet`, a
@@ -171,35 +171,40 @@ table shape: what it tells is where the time goes, not how other files will fare
 
 ## Friction met
 
-Rules learnt by compiling, for cinch-arrow's friction log (sent there, not written there):
+What made Cinch harder than its materials promised, sent with the smallest program that shows
+it to Cinch's friction log, `friction.md` in cinch-patch-series (through the hub session that
+keeps it; not written there from here). Each was checked again on the patched Stage 3 of
+2026-12-23:
 
-- a1. Constructor names are global across imports: cinch-arrow's `TInt` and a Thrift value's
-  `TInt` cannot both be imported, and the error names the clash, not a way out (`hiding`
-  works for functions; renaming the constructors was the fix).
-- a2. `data` and `of` are reserved and cannot be variable names; the error for `of` is a
-  layout error several lines on, not a reserved-word message.
-- a3. A multi-line `let x = if ... then (case ...) else ...` is refused as an "unmodeled
-  expression"; the same code in a helper function compiles.
-- a4. `nat-to-i64` on a `Nat` needs evidence that it fits, so a shift amount counted down as a
-  `Nat` must also be carried as an `I64`.
-- a5. Mutual recursion over a tree (types inside types) is refused as not proved terminating
-  until a decreasing `Nat` depth is threaded through every function of the cycle; recursion
-  through `map` over the children loses the descent.
-- a6. A loop is recursion with a `Nat` fuel argument, so every loop over bytes or pages
-  carries a fuel count that the reader's own bounds already guarantee.
 - a7. A name whose segment after a hyphen starts with a digit (`gather-32`) is read as
-  `gather - 32`, and the error is "unknown name gather", several lines from the cause.
+  `gather - 32`; the messages are "the parser cannot model this declaration" and, at the use,
+  "unknown name gather". The log's item 37.
 - a8. `wrapping-shr-i64 x 3` takes a literal shift, but a computed shift must be converted
-  with `wrapping-i64-to-u32`; the error is a U32/I64 mismatch at the call.
+  with `wrapping-i64-to-u32`; the error is "type mismatch: expected U32, found I64" at the
+  call, naming no conversion.
 - a9. Each call that takes a `Bytes` argument costs a reference-count increment and decrement,
   even where the callee is inlined, so a per-value helper (a word load, a store) costs a pair
   per value: 12.7M `rc.dup.obj` calls in one read before the hot loops were rewritten to load
   and store words directly. This is cinch-flatbuffers' finding about builders, met again in a
   reader (its README, "Speed").
-- a10. `Text.Gzip` decodes at about 1 MB/s: 40 s for the 40 MB of pages in the bench's gzip
+- a10. `Text.Gzip` decodes at about 1 MB/s: 37 s for the 40 MB of pages in the bench's gzip
   file, against 0.10 s in the `parquet` crate (flate2 over zlib-rs), 374 times as long.
   Snappy takes 8.4 times the crate's time, Zstandard 6.5, LZ4 11.6 (the table above). `Text.Zstd` has no
   compressor, so the writer cannot write Zstandard.
+
+Rules learnt by compiling, which the compiler now states plainly where it refuses:
+
+- a1. Constructor names are global across imports: two modules that both export `TInt` cannot
+  both be imported whole. The message names both modules and both ways out (`as`, `hiding`).
+- a2. `data` and `of` are reserved and cannot name a variable; the message says so.
+- a4. `nat-to-i64` needs evidence that the `Nat` fits in an `I64`; the message gives three ways
+  to supply it.
+- a6. A loop is recursion with a `Nat` fuel argument, so every loop over bytes or pages
+  carries a fuel count that the reader's own bounds already guarantee.
+
+Two refusals met in the reader did not reproduce in a small program and are not reported:
+a multi-line `let x = if ... then ... else (case ...)` (a3), and recursion through a schema
+tree's children (a5). Both were rewritten (a helper function; a `Nat` depth through the cycle).
 
 ## Layout
 
