@@ -7,9 +7,9 @@ bench/compare.py. This runs it, drops its first
 round as warm-up, and prints every library's median time per workload and its ratio to
 cinch-parquet's. The libraries must give the same answer, or the run fails.
 
-With --record, it also writes the run's record (cinch-arrow's portbench/README.md): the
-context and every measured round of every library. bench/record.py is a copy of cinch-arrow's
-portbench/record.py; cinch-arrow's portbench/render.py makes the report and the README's speed
+With --record, it also writes the run's record (private-runner's portbench/README.md): the
+context and every measured round of every library. bench/record.py is a copy of private-runner's
+portbench/record.py; private-runner's portbench/render.py makes the report and the README's speed
 section from the record.
 
 Usage: compare.py COMPARE_EXE --files 'NAME PATH ...' [--record PATH --machine NAME --compiler-tree DIR [--patches DIR]
