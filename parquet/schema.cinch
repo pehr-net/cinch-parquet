@@ -1,0 +1,270 @@
+-- | The schema as a tree, and the Arrow type each node reads as.
+--
+-- The footer gives the schema flat, depth first, each group with its number
+-- of children. `schema-tree` rebuilds the tree and gives every node its
+-- definition level `sdef` (the optional and repeated nodes from the root to
+-- it, itself included) and repetition level `srep` (the repeated ones), and
+-- every leaf its column index, in the order the row groups' column chunks
+-- list them.
+--
+-- Types follow what pyarrow reads by default, so the two readers can be
+-- compared value for value: a LIST-annotated group is a list, a
+-- MAP-annotated one a map, a repeated field outside them a list of required
+-- elements, any other group a struct; INT96 is a nanosecond timestamp; a
+-- decimal is decimal128 to precision 38 and decimal256 beyond; strings,
+-- enums and JSON are UTF-8, other byte arrays binary.
+
+import arrow/array
+import data/bytes
+import data/core
+import data/list
+import data/machine
+import data/nat
+import data/option
+import data/string
+import parquet/bytes
+import parquet/meta
+import parquet/thrift
+
+export SNode (..), SNodes (..), snodes-list, schema-tree, leaf-count, first-leaf
+export is-list-group, is-map-group, list-element, only-kid, leaf-type, arrow-field, node-type
+
+data SNode = { el: Element, sdef: I64, srep: I64, leaf: I64, kids: SNodes }
+
+data SNodes
+  | SEnd
+  | SCons SNode SNodes
+
+snodes-list: SNodes -> List SNode
+snodes-list xs = case xs of
+  SEnd -> Nil
+  SCons n rest -> Cons n (snodes-list rest)
+
+-- Building the tree ---------------------------------------------------------
+
+-- | A node and what follows it: `k` bounds the elements still to read.
+-- `d`, `r` are the parent's levels; `next` the next leaf's column index.
+parse-node: Nat -> List Element -> I64 -> I64 -> I64 -> Option (SNode, List Element, I64)
+parse-node k els d r next =
+  if k == 0 then None
+    else case els of
+      Nil -> None
+      Cons e rest ->
+        let d2 = if eq-i64 e.rep 1 || eq-i64 e.rep 2 then wrapping-add-i64 d 1 else d in
+        let r2 = if eq-i64 e.rep 2 then wrapping-add-i64 r 1 else r in
+        if eq-i64 e.nkids 0 && 0 <= e.ptype then
+            Some (SNode { el = e, sdef = d2, srep = r2, leaf = next, kids = SEnd }, rest, wrapping-add-i64 next 1)
+          else case parse-kids (k - 1) (nat-of e.nkids) rest d2 r2 next SEnd of
+            None -> None
+            Some (kids, after, next2) -> Some (SNode { el = e, sdef = d2, srep = r2, leaf = -1, kids = kids }, after, next2)
+
+-- | `n` children, gathered in reverse in `acc`.
+parse-kids: Nat -> Nat -> List Element -> I64 -> I64 -> I64 -> SNodes -> Option (SNodes, List Element, I64)
+parse-kids k n els d r next acc =
+  if n == 0 then Some (rev-nodes acc SEnd, els, next)
+    else if k == 0 then None
+    else case parse-node k els d r next of
+      None -> None
+      Some (node, rest, next2) -> parse-kids (k - 1) (n - 1) rest d r next2 (SCons node acc)
+
+rev-nodes: SNodes -> SNodes -> SNodes
+rev-nodes xs acc = case xs of
+  SEnd -> acc
+  SCons n rest -> rev-nodes rest (SCons n acc)
+
+-- | The schema's root, levels 0, or None when the element list is not a tree.
+schema-tree: List Element -> Option SNode
+schema-tree els = case els of
+  Nil -> None
+  Cons root rest -> case parse-kids (nat-of (wrapping-mul-i64 2 (count rest))) (nat-of root.nkids) rest 0 0 0 SEnd of
+    Some (kids, Nil, _) -> Some (SNode { el = root, sdef = 0, srep = 0, leaf = -1, kids = kids })
+    _ -> None
+
+count: forall a. List a -> I64
+count xs = case xs of
+  Nil -> 0
+  Cons _ rest -> wrapping-add-i64 1 (count rest)
+
+leaf-count: SNode -> I64
+leaf-count n = if 0 <= n.leaf then 1 else leaves-in n.kids 0
+
+leaves-in: SNodes -> I64 -> I64
+leaves-in xs acc = case xs of
+  SEnd -> acc
+  SCons n rest -> leaves-in rest (wrapping-add-i64 acc (leaf-count n))
+
+-- | The first leaf under a node, whose levels give the node's structure.
+first-leaf: SNode -> SNode
+first-leaf n = case n.kids of
+  SEnd -> n
+  SCons k _ -> first-leaf k
+
+-- Annotations ----------------------------------------------------------------
+
+logical-id: Element -> I64
+logical-id e = case e.logical of
+  Some fs -> pair-fst (union-variant fs)
+  None -> 0
+
+logical-args: Element -> TFields
+logical-args e = case e.logical of
+  Some fs -> pair-snd (union-variant fs)
+  None -> TFEnd
+
+pair-fst: forall a b. (a, b) -> a
+pair-fst p = case p of
+  (x, _) -> x
+
+pair-snd: forall a b. (a, b) -> b
+pair-snd p = case p of
+  (_, y) -> y
+
+-- | A group annotated LIST (converted type 3, logical 3) with one child.
+is-list-group: SNode -> Bool
+is-list-group n = n.el.ptype < 0 && (eq-i64 n.el.converted 3 || eq-i64 (logical-id n.el) 3) && eq-i64 (leaves-direct n.kids 0) 1
+
+-- | A group annotated MAP (converted 1 or 2, logical 2) whose one child is a
+-- repeated group of a key and perhaps a value.
+is-map-group: SNode -> Bool
+is-map-group n = n.el.ptype < 0 && (eq-i64 n.el.converted 1 || eq-i64 n.el.converted 2 || eq-i64 (logical-id n.el) 2)
+  && (case n.kids of
+        SCons kv SEnd -> eq-i64 kv.el.rep 2 && kv.el.ptype < 0
+        _ -> False)
+
+leaves-direct: SNodes -> I64 -> I64
+leaves-direct xs acc = case xs of
+  SEnd -> acc
+  SCons _ rest -> leaves-direct rest (wrapping-add-i64 acc 1)
+
+-- | A LIST group's repeated child, and its element: the child itself (True)
+-- or the child's one field (False), by the backward-compatibility rules of
+-- LogicalTypes.md: the repeated child is the element when it is a primitive,
+-- a group of more than one field, or named `array` or `<list>_tuple`.
+list-element: SNode -> Option (SNode, Bool)
+list-element n = case n.kids of
+  SCons c SEnd ->
+    if ne-i64 c.el.rep 2 then None
+      else if 0 <= c.el.ptype then Some (c, True)
+      else case c.kids of
+        SCons _ SEnd ->
+          if c.el.ename == "array" || c.el.ename == string-concat n.el.ename "_tuple" then Some (c, True) else Some (c, False)
+        _ -> Some (c, True)
+  _ -> None
+
+-- | The only child of a group (the group itself when it has another count).
+only-kid: SNode -> SNode
+only-kid n = case n.kids of
+  SCons x SEnd -> x
+  _ -> n
+
+-- Types ---------------------------------------------------------------------
+
+time-unit: TFields -> TimeUnit
+time-unit fs = case struct-field fs 2 of
+  Some u -> (case u of
+    TFCons id _ _ -> if eq-i64 id 1 then Milli else if eq-i64 id 2 then Micro else Nano
+    TFEnd -> Milli)
+  None -> Milli
+
+decimal: Element -> ArrowType
+decimal e =
+  let p = case e.logical of
+        Some _ -> int-field (logical-args e) 2 e.precision
+        None -> e.precision
+  in
+  let s = case e.logical of
+        Some _ -> int-field (logical-args e) 1 e.scale
+        None -> e.scale
+  in
+  TDecimal (if p <= 38 then 128 else 256) p s
+
+is-decimal: Element -> Bool
+is-decimal e = eq-i64 (logical-id e) 5 || eq-i64 e.converted 5
+
+-- | The Arrow type of a leaf.
+leaf-type: Element -> ArrowType
+leaf-type e =
+  let lid = logical-id e in
+  let args = logical-args e in
+  let cv = e.converted in
+  if eq-i64 e.ptype 0 then TBool
+    else if eq-i64 e.ptype 1 then
+      if is-decimal e then decimal e
+        else if eq-i64 lid 10 then TInt (int-field args 1 32) (ne-i64 (int-field args 2 1) 0)
+        else if eq-i64 lid 6 || eq-i64 cv 6 then TDate 32
+        else if eq-i64 lid 7 || eq-i64 cv 7 then TTime Milli 32
+        else if eq-i64 cv 11 then TInt 8 False
+        else if eq-i64 cv 12 then TInt 16 False
+        else if eq-i64 cv 13 then TInt 32 False
+        else if eq-i64 cv 15 then TInt 8 True
+        else if eq-i64 cv 16 then TInt 16 True
+        else TInt 32 True
+    else if eq-i64 e.ptype 2 then
+      if is-decimal e then decimal e
+        else if eq-i64 lid 10 then TInt 64 (ne-i64 (int-field args 2 1) 0)
+        else if eq-i64 lid 7 then TTime (time-unit args) 64
+        else if eq-i64 lid 8 then TTimestamp (time-unit args) (if ne-i64 (int-field args 1 0) 0 then Some "UTC" else None)
+        else if eq-i64 cv 8 then TTime Micro 64
+        else if eq-i64 cv 9 then TTimestamp Milli (Some "UTC")
+        else if eq-i64 cv 10 then TTimestamp Micro (Some "UTC")
+        else if eq-i64 cv 14 then TInt 64 False
+        else TInt 64 True
+    else if eq-i64 e.ptype 3 then TTimestamp Nano None
+    else if eq-i64 e.ptype 4 then TFloat 32
+    else if eq-i64 e.ptype 5 then TFloat 64
+    else if eq-i64 e.ptype 6 then
+      if is-decimal e then decimal e
+        else if eq-i64 lid 1 || eq-i64 lid 4 || eq-i64 lid 12 || eq-i64 cv 0 || eq-i64 cv 4 || eq-i64 cv 19 then TUtf8
+        else TBinary
+    else
+      if is-decimal e then decimal e
+        else if eq-i64 lid 15 && eq-i64 e.type-len 2 then TFloat 16
+        else TFixedBinary e.type-len
+
+-- | How deep the schema may nest before a node reads as Null: Arrow C++'s
+-- limit for IPC, which `arrow/array`'s `max-depth` also takes.
+type-depth: Nat
+type-depth = 64
+
+-- | The Arrow field a node reads as, nullable as pyarrow makes it: a node is
+-- nullable unless required.
+arrow-field: SNode -> Field
+arrow-field n = field-at type-depth n
+
+-- | The Arrow type of a node read as a value of its parent: a repeated node
+-- outside a LIST or MAP group is a list of itself.
+node-type: SNode -> ArrowType
+node-type n = type-at type-depth n
+
+field-at: Nat -> SNode -> Field
+field-at d n = field n.el.ename (eq-i64 n.el.rep 1) (type-at d n)
+
+type-at: Nat -> SNode -> ArrowType
+type-at d n =
+  if eq-i64 n.el.rep 2 then TList (field n.el.ename False (value-at d n)) else value-at d n
+
+-- | The type of a node's own values, its repetition aside; `d` more levels
+-- of nesting allowed.
+value-at: Nat -> SNode -> ArrowType
+value-at d n =
+  if 0 <= n.leaf then leaf-type n.el
+    else if d == 0 then TNull
+    else if is-map-group n then (case n.kids of
+      SCons kv SEnd -> TMap (field "entries" False (TStruct (fields-of (entry-fields (d - 1) kv.kids True)))) False
+      _ -> TNull)
+    else if is-list-group n then (case list-element n of
+      Some (c, True) -> TList (field "element" False (value-at (d - 1) c))
+      Some (c, False) -> TList (field "element" (eq-i64 (only-kid c).el.rep 1) (type-at (d - 1) (only-kid c)))
+      None -> TNull)
+    else TStruct (fields-of (kid-fields (d - 1) n.kids))
+
+kid-fields: Nat -> SNodes -> List Field
+kid-fields d ns = case ns of
+  SEnd -> Nil
+  SCons n rest -> Cons (field-at d n) (kid-fields d rest)
+
+-- | A map entry's key (never null) and value fields, named as Arrow names them.
+entry-fields: Nat -> SNodes -> Bool -> List Field
+entry-fields d ns first = case ns of
+  SEnd -> Nil
+  SCons n rest -> Cons (field (if first then "key" else "value") (if first then False else ne-i64 n.el.rep 0) (type-at d n)) (entry-fields d rest False)

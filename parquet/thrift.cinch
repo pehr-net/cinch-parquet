@@ -1,0 +1,230 @@
+-- | Thrift's compact protocol, read into a value tree: the form Parquet's
+-- footer and page headers are written in. No code is generated from
+-- parquet.thrift: a struct is read as its fields by id, and `parquet/meta`
+-- picks the fields it needs out of the tree by id, as parquet.thrift numbers
+-- them.
+--
+-- The compact protocol: a struct is a run of fields, each a header byte
+-- (the id's delta from the previous field in the high nibble, or 0 and the id
+-- as a zigzag varint after it; the type in the low nibble) and a value,
+-- ended by a 0 byte. Integers are zigzag varints, a double is 8 bytes
+-- little-endian, binary is a varint length then the bytes, a list a header
+-- byte (size in the high nibble, 15 meaning a varint size follows; element
+-- type in the low) then its elements. A bool field carries its value in the
+-- type (1 true, 2 false); a bool list element is one byte.
+--
+-- Reads go through a cursor with a sticky failure: a read past the end, a
+-- type the protocol does not have, or nesting deeper than `max-depth` marks
+-- the cursor failed, and every later read gives 0. `read-struct` returns the
+-- tree with the cursor; a caller checks `cur-failed` once, at the end.
+
+import data/bytes
+import data/core
+import data/machine
+import data/nat
+import parquet/bytes
+
+export TVal (..), TFields (..), TVals (..), Cur, cur-new, cur-pos, cur-failed, read-struct, tvals-list
+export zigzag
+
+-- | A value: an integer of any width (a bool is 1 or 0), a double's bits,
+-- binary (a copy), a struct, a list or set, or nothing for what is skipped
+-- (a map, a UUID).
+data TVal
+  | ThInt I64
+  | ThDbl I64
+  | ThBin Bytes
+  | ThStruct TFields
+  | ThList TVals
+  | ThNone
+
+data TFields
+  | TFEnd
+  | TFCons I64 TVal TFields
+
+data TVals
+  | TVEnd
+  | TVCons TVal TVals
+
+tvals-list: TVals -> List TVal
+tvals-list vs = case vs of
+  TVEnd -> Nil
+  TVCons v rest -> Cons v (tvals-list rest)
+
+-- | How deep structs and lists may nest. Parquet's deepest is four.
+max-depth: Nat
+max-depth = 32
+
+-- The cursor --------------------------------------------------------------
+
+-- | The bytes read and the state: the position at 0, and at 8 whether a
+-- read has failed.
+data Cur = { cbuf: Bytes, cst: Bytes }
+
+cur-new: Bytes -> I64 -> Cur
+cur-new b start =
+  let st = bytes-new 16 in
+  let _ = set-le64 st 0 start in
+  Cur { cbuf = b, cst = st }
+
+cur-pos: Cur -> I64
+cur-pos c = le64-at c.cst 0
+
+cur-failed: Cur -> Bool
+cur-failed c = ne-i64 (le64-at c.cst 8) 0
+
+fail: Cur -> Unit
+fail c = set-le64 c.cst 8 1
+
+-- | The next byte, or 0 and failed past the end.
+byte: Cur -> I64
+byte c =
+  let p = cur-pos c in
+  let b = c.cbuf in
+  if 0 <= p && p < bytes-len-i64 b then
+      let _ = set-le64 c.cst 0 (wrapping-add-i64 p 1) in
+      u8-to-i64 (bytes-get-u8-at b p)
+    else
+      let _ = fail c in
+      0
+
+-- | Advance `n` bytes, failing when they are not there.
+skip: Cur -> I64 -> Unit
+skip c n =
+  let p = cur-pos c in
+  if 0 <= n && n <= wrapping-sub-i64 (bytes-len-i64 c.cbuf) p then set-le64 c.cst 0 (wrapping-add-i64 p n) else fail c
+
+-- | An unsigned LEB128 varint of at most ten bytes.
+varint: Cur -> I64
+varint c = varint-go c 10 0 0
+
+varint-go: Cur -> Nat -> I64 -> I64 -> I64
+varint-go c k shift acc =
+  if k == 0 then
+      let _ = fail c in
+      acc
+    else
+      let b = byte c in
+      let acc2 = bit-or-i64 acc (wrapping-shl-i64 (bit-and-i64 b 127) (wrapping-i64-to-u32 shift)) in
+      if eq-i64 (bit-and-i64 b 128) 0 then acc2 else varint-go c (k - 1) (wrapping-add-i64 shift 7) acc2
+
+-- | A zigzag-encoded integer decoded: 0, -1, 1, -2, ... from 0, 1, 2, 3, ...
+zigzag: I64 -> I64
+zigzag n = bit-xor-i64 (wrapping-u64-to-i64 (wrapping-shr-u64 (wrapping-i64-to-u64 n) 1)) (wrapping-neg-i64 (bit-and-i64 n 1))
+
+-- Values -------------------------------------------------------------------
+
+-- | A value of compact type `t`, `d` levels of nesting still allowed.
+read-val: Cur -> Nat -> I64 -> TVal
+read-val c d t =
+  if eq-i64 t 1 then ThInt 1
+    else if eq-i64 t 2 then ThInt 0
+    else if eq-i64 t 3 then
+      let b = byte c in
+      ThInt (if 128 <= b then wrapping-sub-i64 b 256 else b)
+    else if eq-i64 t 4 || eq-i64 t 5 || eq-i64 t 6 then ThInt (zigzag (varint c))
+    else if eq-i64 t 7 then
+      let p = cur-pos c in
+      let _ = skip c 8 in
+      ThDbl (le64-at c.cbuf p)
+    else if eq-i64 t 8 then
+      let n = varint c in
+      let p = cur-pos c in
+      let _ = skip c n in
+      if cur-failed c then ThNone else ThBin (slice c.cbuf p n)
+    else if eq-i64 t 9 || eq-i64 t 10 then
+      if d == 0 then
+          let _ = fail c in
+          ThNone
+        else read-list c (d - 1)
+    else if eq-i64 t 11 then
+      if d == 0 then
+          let _ = fail c in
+          ThNone
+        else read-map c (d - 1)
+    else if eq-i64 t 12 then
+      if d == 0 then
+          let _ = fail c in
+          ThNone
+        else ThStruct (read-fields c (d - 1) 0 (nat-of (bytes-len-i64 c.cbuf)) TFEnd)
+    else if eq-i64 t 13 then
+      let _ = skip c 16 in
+      ThNone
+    else
+      let _ = fail c in
+      ThNone
+
+-- | A list or set element: as a value, but a bool is one byte of its own.
+read-elem: Cur -> Nat -> I64 -> TVal
+read-elem c d t =
+  if eq-i64 t 1 || eq-i64 t 2 then ThInt (if eq-i64 (byte c) 1 then 1 else 0) else read-val c d t
+
+read-list: Cur -> Nat -> TVal
+read-list c d =
+  let h = byte c in
+  let small = wrapping-shr-i64 h 4 in
+  let n = if eq-i64 small 15 then varint c else small in
+  let t = bit-and-i64 h 15 in
+  if n < 0 || wrapping-sub-i64 (bytes-len-i64 c.cbuf) (cur-pos c) < n then
+      let _ = fail c in
+      ThNone
+    else ThList (read-elems c d t (nat-of n) TVEnd)
+
+-- | `k` more elements, gathered in reverse in `acc`, then put in order.
+read-elems: Cur -> Nat -> I64 -> Nat -> TVals -> TVals
+read-elems c d t k acc =
+  if k == 0 then rev-vals acc TVEnd
+    else if cur-failed c then TVEnd
+    else read-elems c d t (k - 1) (TVCons (read-elem c d t) acc)
+
+rev-vals: TVals -> TVals -> TVals
+rev-vals xs acc = case xs of
+  TVEnd -> acc
+  TVCons v rest -> rev-vals rest (TVCons v acc)
+
+-- | A map, read and dropped: Parquet's metadata has none it needs.
+read-map: Cur -> Nat -> TVal
+read-map c d =
+  let n = varint c in
+  if eq-i64 n 0 then ThNone
+    else if n < 0 || wrapping-sub-i64 (bytes-len-i64 c.cbuf) (cur-pos c) < n then
+      let _ = fail c in
+      ThNone
+    else
+      let kv = byte c in
+      let _ = skip-pairs c d (wrapping-shr-i64 kv 4) (bit-and-i64 kv 15) (nat-of n) in
+      ThNone
+
+skip-pairs: Cur -> Nat -> I64 -> I64 -> Nat -> Unit
+skip-pairs c d kt vt k =
+  if k == 0 || cur-failed c then ()
+    else
+      let _ = read-elem c d kt in
+      let _ = read-elem c d vt in
+      skip-pairs c d kt vt (k - 1)
+
+-- | A struct's fields up to its stop byte, in order; `last` is the previous
+-- field's id, `k` a bound on how many remain (one byte at least each).
+read-fields: Cur -> Nat -> I64 -> Nat -> TFields -> TFields
+read-fields c d last k acc =
+  if k == 0 then
+      let _ = fail c in
+      TFEnd
+    else
+      let h = byte c in
+      if eq-i64 h 0 || cur-failed c then rev-fields acc TFEnd
+        else
+          let delta = wrapping-shr-i64 h 4 in
+          let t = bit-and-i64 h 15 in
+          let id = if eq-i64 delta 0 then zigzag (varint c) else wrapping-add-i64 last delta in
+          let v = read-val c d t in
+          read-fields c d id (k - 1) (TFCons id v acc)
+
+rev-fields: TFields -> TFields -> TFields
+rev-fields xs acc = case xs of
+  TFEnd -> acc
+  TFCons id v rest -> rev-fields rest (TFCons id v acc)
+
+-- | The struct at the cursor.
+read-struct: Cur -> TFields
+read-struct c = read-fields c max-depth 0 (nat-of (bytes-len-i64 c.cbuf)) TFEnd

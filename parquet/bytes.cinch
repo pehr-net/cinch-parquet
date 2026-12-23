@@ -1,0 +1,98 @@
+-- | Byte reads and writes at `I64` positions, each checked where it is made:
+-- a read outside the bytes gives 0 and a write outside them writes nothing.
+-- Every caller that loops has checked its lengths before the loop, so the 0
+-- never stands in for data it uses; the decoders that cannot check ahead
+-- carry a sticky failure instead (`parquet/thrift`'s cursor).
+--
+-- The bound idiom is the one cinch-flatbuffers' `store-le32` uses: the limit
+-- is taken through `Nat` once, then compared in `I64`.
+
+import data/bytes
+import data/core
+import data/machine
+import data/nat
+
+export nat-of, u8-at, le16-at, le32-at, le64-at, set-u8, set-le32, set-le64, copy-into, slice, grow
+
+-- | `x` as a `Nat`; a negative `x` is 0.
+nat-of: I64 -> Nat
+nat-of x = if 0 <= x then nat-from-i64 x else 0
+
+u8-at: Bytes -> I64 -> I64
+u8-at b i = if 0 <= i && i < bytes-len-i64 b then u8-to-i64 (bytes-get-u8-at b i) else 0
+
+le16-at: Bytes -> I64 -> I64
+le16-at b i = bit-or-i64 (u8-at b i) (wrapping-shl-i64 (u8-at b (wrapping-add-i64 i 1)) 8)
+
+-- | The unsigned little-endian 32-bit word at `j`.
+le32-at: Bytes -> I64 -> I64
+le32-at b j =
+  let n = bytes-len b in
+  if 0 <= j && 4 <= n then
+      let lim-n = n - 4 in
+      let lim = nat-to-i64 lim-n in
+      if j <= lim then u32-to-i64 (bytes-load-le32-at b j) else 0
+    else 0
+
+-- | The little-endian 64-bit word at `j`, as its bits.
+le64-at: Bytes -> I64 -> I64
+le64-at b j =
+  let n = bytes-len b in
+  if 0 <= j && 8 <= n then
+      let lim-n = n - 8 in
+      let lim = nat-to-i64 lim-n in
+      if j <= lim then wrapping-u64-to-i64 (bytes-load-le64-at b j) else 0
+    else 0
+
+set-u8: Bytes -> I64 -> I64 -> Unit
+set-u8 b i v = if 0 <= i && i < bytes-len-i64 b then bytes-set-u8-at b i (wrapping-i64-to-u8 v) else ()
+
+set-le32: Bytes -> I64 -> I64 -> Unit
+set-le32 b j v =
+  let n = bytes-len b in
+  if 0 <= j && 4 <= n then
+      let lim-n = n - 4 in
+      let lim = nat-to-i64 lim-n in
+      if j <= lim then bytes-store-le32-at b j (wrapping-i64-to-u32 v) else ()
+    else ()
+
+set-le64: Bytes -> I64 -> I64 -> Unit
+set-le64 b j v =
+  let n = bytes-len b in
+  if 0 <= j && 8 <= n then
+      let lim-n = n - 8 in
+      let lim = nat-to-i64 lim-n in
+      if j <= lim then bytes-store-le64-at b j (wrapping-i64-to-u64 v) else ()
+    else ()
+
+-- | Copy `n` bytes from `src` at `si` to `dst` at `di`; False, and nothing
+-- copied, when either range falls outside its bytes.
+copy-into: Bytes -> I64 -> Bytes -> I64 -> I64 -> Bool
+copy-into dst di src si n =
+  if 0 <= di && 0 <= si && 0 <= n then
+      let d = nat-from-i64 di in
+      let s = nat-from-i64 si in
+      let k = nat-from-i64 n in
+      if d + k <= bytes-len dst && s + k <= bytes-len src then
+          let _ = bytes-copy-range dst src d s k in
+          True
+        else False
+    else False
+
+-- | A copy of `len` bytes of `b` from `start`; empty when they fall outside it.
+slice: Bytes -> I64 -> I64 -> Bytes
+slice b start len =
+  let out = bytes-new (nat-of len) in
+  if copy-into out 0 b start len then out else bytes-new 0
+
+-- | `b`, or a copy of its first `used` bytes in new bytes of at least `need`,
+-- doubling, when `b` is shorter than `need`.
+grow: Bytes -> I64 -> I64 -> Bytes
+grow b used need =
+  if need <= bytes-len-i64 b then b
+    else
+      let twice = wrapping-mul-i64 2 (bytes-len-i64 b) in
+      let cap = if need < twice then twice else need in
+      let out = bytes-new (nat-of cap) in
+      let _ = copy-into out 0 b 0 used in
+      out

@@ -1,0 +1,169 @@
+-- | Parquet's metadata as records: the footer's FileMetaData (schema, row
+-- groups, column chunks) and each page's PageHeader, picked out of the
+-- Thrift tree by the field ids parquet.thrift gives them. A field the file
+-- omits takes the value parquet.thrift's readers take for it (`-1` where it
+-- has no default and none is needed).
+--
+-- A schema element's logical type is kept as its Thrift union (`logical`),
+-- which `parquet/schema` reads: the variant is the one field the union holds.
+
+import data/bytes
+import data/core
+import data/list
+import data/machine
+import data/nat
+import data/option
+import data/string
+import parquet/bytes
+import parquet/thrift
+
+export Element (..), ColMeta (..), RowGroup (..), FileMeta (..), PageHeader (..)
+export file-meta, page-header, fget, int-of, int-field, bin-field, struct-field, list-field
+export text-of, union-variant
+
+-- Picking fields -------------------------------------------------------------
+
+fget: TFields -> I64 -> Option TVal
+fget fs id = case fs of
+  TFEnd -> None
+  TFCons i v rest -> if eq-i64 i id then Some v else fget rest id
+
+int-of: TVal -> I64 -> I64
+int-of v dflt = case v of
+  ThInt x -> x
+  _ -> dflt
+
+int-field: TFields -> I64 -> I64 -> I64
+int-field fs id dflt = case fget fs id of
+  Some v -> int-of v dflt
+  None -> dflt
+
+bin-field: TFields -> I64 -> Bytes
+bin-field fs id = case fget fs id of
+  Some (ThBin b) -> b
+  _ -> bytes-new 0
+
+struct-field: TFields -> I64 -> Option TFields
+struct-field fs id = case fget fs id of
+  Some (ThStruct s) -> Some s
+  _ -> None
+
+list-field: TFields -> I64 -> List TVal
+list-field fs id = case fget fs id of
+  Some (ThList vs) -> tvals-list vs
+  _ -> Nil
+
+text-of: Bytes -> String
+text-of b = from-option "" (string-from-bytes b)
+
+-- | A union's variant: the id of the one field it holds, and that field's
+-- struct (empty for the variants that carry none).
+union-variant: TFields -> (I64, TFields)
+union-variant fs = case fs of
+  TFEnd -> (0, TFEnd)
+  TFCons id v _ -> (id, case v of
+    ThStruct s -> s
+    _ -> TFEnd)
+
+-- Records -------------------------------------------------------------------
+
+-- | A SchemaElement. `ptype` is the physical type (0 BOOLEAN, 1 INT32,
+-- 2 INT64, 3 INT96, 4 FLOAT, 5 DOUBLE, 6 BYTE_ARRAY, 7 FIXED_LEN_BYTE_ARRAY),
+-- -1 for a group; `rep` the repetition (0 required, 1 optional, 2 repeated),
+-- -1 for none (the root); `converted` the ConvertedType or -1.
+data Element = {
+  ename: String, ptype: I64, type-len: I64, rep: I64, nkids: I64,
+  converted: I64, scale: I64, precision: I64, logical: Option TFields
+}
+
+-- | A ColumnMetaData. `codec`: 0 uncompressed, 1 Snappy, 2 gzip, 3 LZO,
+-- 4 Brotli, 5 LZ4 (Hadoop's framing), 6 Zstandard, 7 LZ4 raw. Offsets are
+-- absolute in the file; `dict-offset` is -1 when absent.
+data ColMeta = {
+  cptype: I64, codec: I64, nvalues: I64, uncompressed: I64, compressed: I64,
+  data-offset: I64, dict-offset: I64
+}
+
+data RowGroup = { rg-rows: I64, columns: List ColMeta }
+
+data FileMeta = { schema: List Element, num-rows: I64, row-groups: List RowGroup, kv: List (String, String) }
+
+-- | A PageHeader with its data or dictionary header flattened in. `ptype`:
+-- 0 data page, 1 index page, 2 dictionary page, 3 data page v2. `encoding`
+-- is the values' (and a dictionary page's); `nvals` the levels or, in a
+-- dictionary page, the entries; v2 adds `nnulls`, `nrows`, the two level
+-- lengths and whether the values are compressed.
+data PageHeader = {
+  page-type: I64, usize: I64, csize: I64, nvals: I64, encoding: I64,
+  nnulls: I64, nrows: I64, def-len: I64, rep-len: I64, v2-compressed: Bool
+}
+
+element: TVal -> Element
+element v = case v of
+  ThStruct fs -> Element {
+    ename = text-of (bin-field fs 4), ptype = int-field fs 1 -1, type-len = int-field fs 2 0,
+    rep = int-field fs 3 -1, nkids = int-field fs 5 0, converted = int-field fs 6 -1,
+    scale = int-field fs 7 0, precision = int-field fs 8 0, logical = struct-field fs 10 }
+  _ -> Element { ename = "", ptype = -1, type-len = 0, rep = -1, nkids = 0, converted = -1, scale = 0, precision = 0, logical = None }
+
+col-meta: TVal -> ColMeta
+col-meta v =
+  let none = ColMeta { cptype = -1, codec = 0, nvalues = 0, uncompressed = 0, compressed = 0, data-offset = -1, dict-offset = -1 } in
+  case v of
+    ThStruct chunk -> case struct-field chunk 3 of
+      Some m -> ColMeta {
+        cptype = int-field m 1 -1, codec = int-field m 4 0, nvalues = int-field m 5 0,
+        uncompressed = int-field m 6 0, compressed = int-field m 7 0,
+        data-offset = int-field m 9 -1, dict-offset = int-field m 11 -1 }
+      None -> none
+    _ -> none
+
+row-group: TVal -> RowGroup
+row-group v = case v of
+  ThStruct fs -> RowGroup { rg-rows = int-field fs 3 0, columns = map col-meta (list-field fs 1) }
+  _ -> RowGroup { rg-rows = 0, columns = Nil }
+
+key-value: TVal -> (String, String)
+key-value v = case v of
+  ThStruct fs -> (text-of (bin-field fs 1), text-of (bin-field fs 2))
+  _ -> ("", "")
+
+-- | The footer: the FileMetaData before the file's last 8 bytes (its length,
+-- then "PAR1"), with the file's leading "PAR1" checked too.
+file-meta: Bytes -> Option FileMeta
+file-meta b =
+  let n = bytes-len-i64 b in
+  let flen = le32-at b (wrapping-sub-i64 n 8) in
+  let start = wrapping-sub-i64 (wrapping-sub-i64 n 8) flen in
+  if n < 12 || ne-i64 (le32-at b 0) 0x31524150 || ne-i64 (le32-at b (wrapping-sub-i64 n 4)) 0x31524150 || start < 4 then None
+    else
+      let c = cur-new (slice b start flen) 0 in
+      let fs = read-struct c in
+      if cur-failed c then None
+        else Some (FileMeta {
+          schema = map element (list-field fs 2), num-rows = int-field fs 3 0,
+          row-groups = map row-group (list-field fs 4), kv = map key-value (list-field fs 5) })
+
+-- | The page header at `pos` of `b`, and where the page's data starts.
+page-header: Bytes -> I64 -> Option (PageHeader, I64)
+page-header b pos =
+  let c = cur-new b pos in
+  let fs = read-struct c in
+  if cur-failed c then None
+    else
+      let t = int-field fs 1 -1 in
+      let usz = int-field fs 2 0 in
+      let csz = int-field fs 3 0 in
+      let base = PageHeader { page-type = t, usize = usz, csize = csz, nvals = 0, encoding = 0, nnulls = 0, nrows = 0,
+                              def-len = 0, rep-len = 0, v2-compressed = True } in
+      let h = case (struct-field fs 5, struct-field fs 7, struct-field fs 8) of
+            (Some d, _, _) -> PageHeader { page-type = t, usize = usz, csize = csz, nvals = int-field d 1 0, encoding = int-field d 2 0,
+                                           nnulls = 0, nrows = 0, def-len = 0, rep-len = 0, v2-compressed = True }
+            (_, Some d, _) -> PageHeader { page-type = t, usize = usz, csize = csz, nvals = int-field d 1 0, encoding = int-field d 2 0,
+                                           nnulls = 0, nrows = 0, def-len = 0, rep-len = 0, v2-compressed = True }
+            (_, _, Some d) -> PageHeader { page-type = t, usize = usz, csize = csz, nvals = int-field d 1 0, encoding = int-field d 4 0,
+                                           nnulls = int-field d 2 0, nrows = int-field d 3 0, def-len = int-field d 5 0,
+                                           rep-len = int-field d 6 0, v2-compressed = ne-i64 (int-field d 7 1) 0 }
+            _ -> base
+      in
+      Some (h, cur-pos c)
