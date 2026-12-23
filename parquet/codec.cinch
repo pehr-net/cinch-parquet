@@ -1,0 +1,85 @@
+-- | Page decompression, all of it in Cinch's standard library: Snappy
+-- (`text/snappy`, the raw block format Parquet stores), gzip
+-- (`text/gzip`, any number of members), Zstandard (`text/zstd`), and LZ4,
+-- both LZ4_RAW (a bare block, `lz4-block-decompress`) and the deprecated
+-- LZ4 codec, which writers have stored three ways: Hadoop's framing (each
+-- chunk an uncompressed and a compressed length, 4 bytes big-endian each,
+-- then a block), a bare block, or an LZ4 frame. Those are tried in that
+-- order, as Arrow C++ does. LZO and Brotli have no Cinch decoder and are
+-- refused.
+--
+-- A decoded page must come to exactly the size its header states; any other
+-- size is refused, as corrupt.
+
+import data/bytes
+import data/core
+import data/machine
+import data/nat
+import data/option
+import data/result
+import parquet/bytes
+import text/gzip
+import text/lz4
+import text/snappy
+import text/zstd
+
+export decompress, codec-name
+
+codec-name: I64 -> String
+codec-name c =
+  if eq-i64 c 0 then "UNCOMPRESSED" else if eq-i64 c 1 then "SNAPPY" else if eq-i64 c 2 then "GZIP"
+    else if eq-i64 c 3 then "LZO" else if eq-i64 c 4 then "BROTLI" else if eq-i64 c 5 then "LZ4"
+    else if eq-i64 c 6 then "ZSTD" else if eq-i64 c 7 then "LZ4_RAW" else "unknown"
+
+sized: I64 -> Bytes -> Option Bytes
+sized n b = if eq-i64 (bytes-len-i64 b) n then Some b else None
+
+ok-sized: forall e. I64 -> Result e Bytes -> Option Bytes
+ok-sized n r = case r of
+  Ok b -> sized n b
+  Err _ -> None
+
+-- | `src` decoded by `codec` to exactly `n` bytes; None when it does not
+-- decode, decodes to another size, or the codec has no decoder.
+decompress: I64 -> Bytes -> I64 -> Option Bytes
+decompress codec src n =
+  if n < 0 then None
+    else if eq-i64 codec 0 then sized n src
+    else if eq-i64 codec 1 then ok-sized n (snappy-decompress-limit (nat-of n) src)
+    else if eq-i64 codec 2 then ok-sized n (gzip-decode src)
+    else if eq-i64 codec 6 then ok-sized n (zstd-decompress-limit (nat-of n) src)
+    else if eq-i64 codec 7 then ok-sized n (lz4-block-decompress src (nat-of n))
+    else if eq-i64 codec 5 then (case hadoop-lz4 src n of
+      Some b -> Some b
+      None -> case ok-sized n (lz4-block-decompress src (nat-of n)) of
+        Some b -> Some b
+        None -> ok-sized n (lz4-frame-decompress-limit (nat-of n) src))
+    else None
+
+be32: Bytes -> I64 -> I64
+be32 b i =
+  bit-or-i64 (wrapping-shl-i64 (u8-at b i) 24) (bit-or-i64 (wrapping-shl-i64 (u8-at b (wrapping-add-i64 i 1)) 16)
+    (bit-or-i64 (wrapping-shl-i64 (u8-at b (wrapping-add-i64 i 2)) 8) (u8-at b (wrapping-add-i64 i 3))))
+
+-- | Hadoop's LZ4 framing: chunks of (uncompressed length, compressed length,
+-- block) until the input ends, each decoded into its place in the output.
+hadoop-lz4: Bytes -> I64 -> Option Bytes
+hadoop-lz4 src n =
+  let out = bytes-new (nat-of n) in
+  if hadoop-chunks src 0 out 0 (nat-of (bytes-len-i64 src)) then Some out else None
+
+hadoop-chunks: Bytes -> I64 -> Bytes -> I64 -> Nat -> Bool
+hadoop-chunks src p out at k =
+  let len = bytes-len-i64 src in
+  if eq-i64 p len then eq-i64 at (bytes-len-i64 out)
+    else if k == 0 || wrapping-sub-i64 len p < 8 then False
+    else
+      let ulen = be32 src p in
+      let clen = be32 src (wrapping-add-i64 p 4) in
+      let body = wrapping-add-i64 p 8 in
+      if wrapping-sub-i64 len body < clen || wrapping-sub-i64 (bytes-len-i64 out) at < ulen then False
+        else case lz4-block-decompress (slice src body clen) (nat-of ulen) of
+          Err _ -> False
+          Ok b ->
+            if ne-i64 (bytes-len-i64 b) ulen || not (copy-into out at b 0 ulen) then False
+              else hadoop-chunks src (wrapping-add-i64 body clen) out (wrapping-add-i64 at ulen) (k - 1)

@@ -119,16 +119,22 @@ pair-snd: forall a b. (a, b) -> b
 pair-snd p = case p of
   (_, y) -> y
 
--- | A group annotated LIST (converted type 3, logical 3) with one child.
+-- | A group annotated LIST (converted type 3, logical 3) with one child,
+-- or annotated MAP with a repeated child of only a key, which reads as a
+-- list of keys, as pyarrow reads it.
 is-list-group: SNode -> Bool
-is-list-group n = n.el.ptype < 0 && (eq-i64 n.el.converted 3 || eq-i64 (logical-id n.el) 3) && eq-i64 (leaves-direct n.kids 0) 1
+is-list-group n = n.el.ptype < 0 && eq-i64 (leaves-direct n.kids 0) 1
+  && (eq-i64 n.el.converted 3 || eq-i64 (logical-id n.el) 3 || (is-map-annotated n && eq-i64 (leaves-direct (only-kid n).kids 0) 1))
+
+is-map-annotated: SNode -> Bool
+is-map-annotated n = eq-i64 n.el.converted 1 || eq-i64 n.el.converted 2 || eq-i64 (logical-id n.el) 2
 
 -- | A group annotated MAP (converted 1 or 2, logical 2) whose one child is a
 -- repeated group of a key and perhaps a value.
 is-map-group: SNode -> Bool
-is-map-group n = n.el.ptype < 0 && (eq-i64 n.el.converted 1 || eq-i64 n.el.converted 2 || eq-i64 (logical-id n.el) 2)
+is-map-group n = n.el.ptype < 0 && is-map-annotated n
   && (case n.kids of
-        SCons kv SEnd -> eq-i64 kv.el.rep 2 && kv.el.ptype < 0
+        SCons kv SEnd -> eq-i64 kv.el.rep 2 && kv.el.ptype < 0 && eq-i64 (leaves-direct kv.kids 0) 2
         _ -> False)
 
 leaves-direct: SNodes -> I64 -> I64
@@ -187,7 +193,8 @@ leaf-type e =
   let lid = logical-id e in
   let args = logical-args e in
   let cv = e.converted in
-  if eq-i64 e.ptype 0 then TBool
+  if eq-i64 lid 11 then TNull
+    else if eq-i64 e.ptype 0 then TBool
     else if eq-i64 e.ptype 1 then
       if is-decimal e then decimal e
         else if eq-i64 lid 10 then TInt (int-field args 1 32) (ne-i64 (int-field args 2 1) 0)
@@ -253,8 +260,8 @@ value-at d n =
       SCons kv SEnd -> TMap (field "entries" False (TStruct (fields-of (entry-fields (d - 1) kv.kids True)))) False
       _ -> TNull)
     else if is-list-group n then (case list-element n of
-      Some (c, True) -> TList (field "element" False (value-at (d - 1) c))
-      Some (c, False) -> TList (field "element" (eq-i64 (only-kid c).el.rep 1) (type-at (d - 1) (only-kid c)))
+      Some (c, True) -> TList (field c.el.ename False (value-at (d - 1) c))
+      Some (c, False) -> TList (field (only-kid c).el.ename (eq-i64 (only-kid c).el.rep 1) (type-at (d - 1) (only-kid c)))
       None -> TNull)
     else TStruct (fields-of (kid-fields (d - 1) n.kids))
 

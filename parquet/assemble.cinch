@@ -1,0 +1,316 @@
+-- | Leaves into Arrow arrays: the record shredding undone.
+--
+-- Each node's array is read off the levels of its first leaf. A level entry
+-- `i` of that leaf is a slot of the node when `rep[i] <= R` and
+-- `def[i] >= E`, for the `(E, R)` the node is asked for: the root asks its
+-- fields for (0, 0), every row; a struct asks its fields for its own `(E,
+-- R)`, since an Arrow struct's children have a slot for each of its slots,
+-- null ones included; a list asks its element for `(D, R)` of its repeated
+-- node, since an element exists only where the repeated node is defined. A
+-- slot is valid when its `def` reaches the node's own definition level, and
+-- a leaf's value is there when its `def` is the leaf's maximum, its values
+-- taken in order.
+--
+-- Leaf values become Arrow's: booleans a bitmap, narrow integers their low
+-- bytes, INT96 nanoseconds since the epoch, decimals little-endian two's
+-- complement of 16 or 32 bytes (from INT32, INT64, or the big-endian bytes
+-- of a fixed or variable byte array), everything else as stored. Byte
+-- arrays keep the leaf's bytes and get offsets with a null's empty slot.
+
+import arrow/array
+import arrow/buf
+import data/bytes
+import data/core
+import data/list
+import data/machine
+import data/nat
+import data/option
+import data/result
+import data/string
+import parquet/bytes hiding (nat-of)
+import parquet/column
+import parquet/meta
+import parquet/schema
+
+export assemble-column, leaf-nodes
+
+-- | The leaves of a tree, in column order.
+leaf-nodes: SNode -> List SNode
+leaf-nodes n = reverse (leaves-at 64 n Nil)
+
+leaves-at: Nat -> SNode -> List SNode -> List SNode
+leaves-at d n acc =
+  if 0 <= n.leaf then Cons n acc
+    else if d == 0 then acc
+    else kids-leaves (d - 1) n.kids acc
+
+kids-leaves: Nat -> SNodes -> List SNode -> List SNode
+kids-leaves d ns acc = case ns of
+  SEnd -> acc
+  SCons n rest -> kids-leaves d rest (leaves-at d n acc)
+
+-- Levels ---------------------------------------------------------------------
+
+def-at: Leaf -> I64 -> I64
+def-at l i = if eq-i64 l.maxdef 0 then 0 else u8-at l.defs i
+
+rep-at: Leaf -> I64 -> I64
+rep-at l i = if eq-i64 l.maxrep 0 then 0 else u8-at l.reps i
+
+is-slot: Leaf -> I64 -> I64 -> I64 -> Bool
+is-slot l e r i = rep-at l i <= r && e <= def-at l i
+
+count-slots: Leaf -> I64 -> I64 -> I64 -> I64 -> Nat -> I64
+count-slots l e r i acc k =
+  if k == 0 then acc
+    else count-slots l e r (wrapping-add-i64 i 1) (if is-slot l e r i then wrapping-add-i64 acc 1 else acc) (k - 1)
+
+-- | Set bit `s` of a bitmap.
+set-bit: Bytes -> I64 -> Unit
+set-bit b s =
+  let at = wrapping-shr-i64 s 3 in
+  set-u8 b at (bit-or-i64 (u8-at b at) (wrapping-shl-i64 1 (wrapping-i64-to-u32 (bit-and-i64 s 7))))
+
+-- | The validity of the slots `(e, r)`: valid where `def >= nd`. Returns the
+-- bitmap and the null count; no bitmap when `nd` is negative (never null).
+validity: Leaf -> I64 -> I64 -> I64 -> I64 -> (Bytes, I64)
+validity l e r nd n =
+  if nd < 0 then (bytes-new 0, 0)
+    else
+      let bits = bytes-new (nat-of (wrapping-shr-i64 (wrapping-add-i64 n 7) 3)) in
+      let valid = valid-bits l e r nd bits 0 0 0 (nat-of l.lcount) in
+      if eq-i64 valid n then (bytes-new 0, 0) else (bits, wrapping-sub-i64 n valid)
+
+valid-bits: Leaf -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> I64
+valid-bits l e r nd bits i s valid k =
+  if k == 0 then valid
+    else if is-slot l e r i then
+      if nd <= def-at l i then
+          let _ = set-bit bits s in
+          valid-bits l e r nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) (wrapping-add-i64 valid 1) (k - 1)
+        else valid-bits l e r nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) valid (k - 1)
+    else valid-bits l e r nd bits (wrapping-add-i64 i 1) s valid (k - 1)
+
+-- | A list's offsets: a slot starts at each entry that is a slot `(e, r)`,
+-- and holds the entries after it that are elements `(e2, r2)`.
+list-offsets: Leaf -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes
+list-offsets l e r e2 r2 n =
+  let offs = bytes-new (nat-of (wrapping-mul-i64 4 (wrapping-add-i64 n 1))) in
+  let total = offsets-go l e r e2 r2 offs 0 0 0 (nat-of l.lcount) in
+  let _ = set-le32 offs (wrapping-mul-i64 4 n) total in
+  offs
+
+offsets-go: Leaf -> I64 -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> I64
+offsets-go l e r e2 r2 offs i s elems k =
+  if k == 0 then elems
+    else
+      let starts = is-slot l e r i in
+      let _ = if starts then set-le32 offs (wrapping-mul-i64 4 s) elems else () in
+      let s2 = if starts then wrapping-add-i64 s 1 else s in
+      let elems2 = if is-slot l e2 r2 i then wrapping-add-i64 elems 1 else elems in
+      offsets-go l e r e2 r2 offs (wrapping-add-i64 i 1) s2 elems2 (k - 1)
+
+-- Arrays ---------------------------------------------------------------------
+
+empty: Unit -> Buf
+empty _ = buf-of (bytes-new 0)
+
+make: ArrowType -> I64 -> (Bytes, I64) -> Bytes -> Bytes -> List ArrowArray -> ArrowArray
+make kind n valid offs vals kids = case valid of
+  (bits, nulls) -> ArrowArray { kind = kind, len = n, nulls = nulls, validity = buf-of bits, offsets = buf-of offs,
+                                values = buf-of vals, sizes = empty (), variadic = Nil, children = arrays-of kids, dict = NoDict }
+
+leaf-of: List Leaf -> SNode -> Result String Leaf
+leaf-of leaves n = case nth (nat-of n.leaf) leaves of
+  Some l -> Ok l
+  None -> Err (string-concat "no column chunk for leaf " n.el.ename)
+
+-- | Node `n` read as the field of its parent: a repeated node is a list of
+-- itself; any other node its own value, null where it is not defined when
+-- it is optional.
+array-of: Nat -> List Leaf -> SNode -> I64 -> I64 -> Result String ArrowArray
+array-of d leaves n e r =
+  if d == 0 then Err "schema nests too deep"
+    else if eq-i64 n.el.rep 2 then
+      case leaf-of leaves (first-leaf n) of
+        Err x -> Err x
+        Ok l ->
+          let count = count-slots l e r 0 0 (nat-of l.lcount) in
+          case value-of (d - 1) leaves n n.sdef n.srep -1 of
+            Err x -> Err x
+            Ok elem -> Ok (make (node-type n) count (bytes-new 0, 0) (list-offsets l e r n.sdef n.srep count) (bytes-new 0) [elem])
+    else value-of (d - 1) leaves n e r (if eq-i64 n.el.rep 1 then n.sdef else -1)
+
+-- | The type of a node's own values: a repeated node's element type.
+own-type: SNode -> ArrowType
+own-type n = if eq-i64 n.el.rep 2 then element-type (node-type n) else node-type n
+
+-- | A list's or map's element type; any other type itself.
+element-type: ArrowType -> ArrowType
+element-type t = case t of
+  TList f -> f.atype
+  TMap f _ -> f.atype
+  _ -> t
+
+-- | Node `n`'s own values in the slots `(e, r)`, valid where `def >= nd`.
+value-of: Nat -> List Leaf -> SNode -> I64 -> I64 -> I64 -> Result String ArrowArray
+value-of d leaves n e r nd =
+  if d == 0 then Err "schema nests too deep"
+    else case leaf-of leaves (first-leaf n) of
+      Err x -> Err x
+      Ok l ->
+        let count = count-slots l e r 0 0 (nat-of l.lcount) in
+        let valid = validity l e r nd count in
+        let kind = own-type n in
+        if 0 <= n.leaf then leaf-array l n.el kind e r count valid
+          else if is-map-group n then (case n.kids of
+            SCons kv SEnd -> case kids-of (d - 1) leaves kv.kids kv.sdef kv.srep Nil of
+              Err x -> Err x
+              Ok kids ->
+                let entries = element-type kind in
+                let elems = count-slots l kv.sdef kv.srep 0 0 (nat-of l.lcount) in
+                Ok (make kind count valid (list-offsets l e r kv.sdef kv.srep count) (bytes-new 0)
+                  [make entries elems (bytes-new 0, 0) (bytes-new 0) (bytes-new 0) kids])
+            _ -> Err "map group without its key_value child")
+          else if is-list-group n then (case list-element n of
+            Some (c, same) ->
+              let elem = if same then value-of (d - 1) leaves c c.sdef c.srep -1 else array-of (d - 1) leaves (only-kid c) c.sdef c.srep in
+              (case elem of
+                Err x -> Err x
+                Ok a -> Ok (make kind count valid (list-offsets l e r c.sdef c.srep count) (bytes-new 0) [a]))
+            None -> Err "list group without a repeated child")
+          else case kids-of (d - 1) leaves n.kids e r Nil of
+            Err x -> Err x
+            Ok kids -> Ok (make kind count valid (bytes-new 0) (bytes-new 0) kids)
+
+kids-of: Nat -> List Leaf -> SNodes -> I64 -> I64 -> List ArrowArray -> Result String (List ArrowArray)
+kids-of d leaves ns e r acc = case ns of
+  SEnd -> Ok (reverse acc)
+  SCons n rest -> case array-of d leaves n e r of
+    Err x -> Err x
+    Ok a -> kids-of d leaves rest e r (Cons a acc)
+
+-- | A top-level field's array: the slots (0, 0), one per row.
+assemble-column: List Leaf -> SNode -> Result String ArrowArray
+assemble-column leaves n = array-of 64 leaves n 0 0
+
+-- Leaf values ----------------------------------------------------------------
+
+-- | How a value is converted: 0 copied (its first `ow` bytes), 1 INT96 to
+-- nanoseconds, 2 an integer sign-extended to a decimal, 3 big-endian bytes
+-- of the leaf's width to a decimal, 4 a byte array's big-endian bytes to a
+-- decimal, 5 a boolean into a bitmap.
+data Conv = { mode: I64, ow: I64 }
+
+conv-of: Leaf -> ArrowType -> Conv
+conv-of l kind = case kind of
+  TBool -> Conv { mode = 5, ow = 0 }
+  TDecimal bits _ _ ->
+    let dw = wrapping-shr-i64 bits 3 in
+    if eq-i64 l.ptype 1 || eq-i64 l.ptype 2 then Conv { mode = 2, ow = dw }
+      else if eq-i64 l.ptype 6 then Conv { mode = 4, ow = dw }
+      else Conv { mode = 3, ow = dw }
+  TTimestamp _ _ -> if eq-i64 l.ptype 3 then Conv { mode = 1, ow = 8 } else Conv { mode = 0, ow = 8 }
+  _ -> Conv { mode = 0, ow = if 0 < fixed-bytes kind then fixed-bytes kind else l.width }
+
+leaf-array: Leaf -> Element -> ArrowType -> I64 -> I64 -> I64 -> (Bytes, I64) -> Result String ArrowArray
+leaf-array l el kind e r count valid =
+  if is-null-type kind then Ok (ArrowArray { kind = TNull, len = count, nulls = count, validity = empty (), offsets = empty (),
+                                              values = empty (), sizes = empty (), variadic = Nil, children = ArraysEnd, dict = NoDict })
+    else if eq-i64 l.width 0 then
+      let offs = bytes-new (nat-of (wrapping-mul-i64 4 (wrapping-add-i64 count 1))) in
+      let _ = string-offsets l e r offs 0 0 0 (nat-of l.lcount) in
+      case kind of
+        TDecimal bits _ _ ->
+          let c = conv-of l kind in
+          let out = bytes-new (nat-of (wrapping-mul-i64 count c.ow)) in
+          let _ = spread l e r c out 0 0 0 (nat-of l.lcount) in
+          Ok (make kind count valid (bytes-new 0) out Nil)
+        _ -> Ok (make kind count valid offs l.data Nil)
+    else
+      let c = conv-of l kind in
+      let dense = eq-i64 l.maxrep 0 && eq-i64 l.maxdef 0 && eq-i64 c.mode 0 && eq-i64 c.ow l.width in
+      if dense then Ok (make kind count valid (bytes-new 0) l.vals Nil)
+        else
+          let size = if eq-i64 c.mode 5 then wrapping-shr-i64 (wrapping-add-i64 count 7) 3 else wrapping-mul-i64 count c.ow in
+          let out = bytes-new (nat-of size) in
+          let _ = spread l e r c out 0 0 0 (nat-of l.lcount) in
+          Ok (make kind count valid (bytes-new 0) out Nil)
+
+is-null-type: ArrowType -> Bool
+is-null-type t = case t of
+  TNull -> True
+  _ -> False
+
+-- | Byte-array offsets: slot `s` ends where value `k` ends, a null adding nothing.
+string-offsets: Leaf -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
+string-offsets l e r offs i s v k =
+  if k == 0 then ()
+    else if is-slot l e r i then
+      let v2 = if eq-i64 (def-at l i) l.maxdef then wrapping-add-i64 v 1 else v in
+      let _ = set-le32 offs (wrapping-mul-i64 4 (wrapping-add-i64 s 1)) (le32-at l.offs (wrapping-mul-i64 4 v2)) in
+      string-offsets l e r offs (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) v2 (k - 1)
+    else string-offsets l e r offs (wrapping-add-i64 i 1) s v (k - 1)
+
+-- | Each present value into its slot of `out`, converted.
+spread: Leaf -> I64 -> I64 -> Conv -> Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
+spread l e r c out i s v k =
+  if k == 0 then ()
+    else if is-slot l e r i then
+      if eq-i64 (def-at l i) l.maxdef then
+          let _ = put l c out s v in
+          spread l e r c out (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) (wrapping-add-i64 v 1) (k - 1)
+        else spread l e r c out (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) v (k - 1)
+    else spread l e r c out (wrapping-add-i64 i 1) s v (k - 1)
+
+-- | Value `v` of the leaf into slot `s` of `out`.
+put: Leaf -> Conv -> Bytes -> I64 -> I64 -> Unit
+put l c out s v =
+  let w = l.width in
+  if eq-i64 c.mode 0 then
+      let _ = copy-into out (wrapping-mul-i64 s c.ow) l.vals (wrapping-mul-i64 v w) c.ow in
+      ()
+    else if eq-i64 c.mode 5 then
+      if ne-i64 (u8-at l.vals v) 0 then set-bit out s else ()
+    else if eq-i64 c.mode 1 then
+      let at = wrapping-mul-i64 v 12 in
+      let nanos = le64-at l.vals at in
+      let day = le32-at l.vals (wrapping-add-i64 at 8) in
+      set-le64 out (wrapping-mul-i64 s 8) (wrapping-add-i64 (wrapping-mul-i64 (wrapping-sub-i64 day 2440588) 86400000000000) nanos)
+    else if eq-i64 c.mode 2 then
+      let x = if eq-i64 w 4 then wrapping-i32-to-i64 (wrapping-i64-to-i32 (le32-at l.vals (wrapping-mul-i64 v 4))) else le64-at l.vals (wrapping-mul-i64 v 8) in
+      sign-fill out (wrapping-mul-i64 s c.ow) c.ow x
+    else if eq-i64 c.mode 3 then
+      from-big-endian out (wrapping-mul-i64 s c.ow) c.ow l.vals (wrapping-mul-i64 v w) w
+    else
+      let st = le32-at l.offs (wrapping-mul-i64 4 v) in
+      let en = le32-at l.offs (wrapping-mul-i64 4 (wrapping-add-i64 v 1)) in
+      from-big-endian out (wrapping-mul-i64 s c.ow) c.ow l.data st (wrapping-sub-i64 en st)
+
+-- | `x` as `ow` bytes of little-endian two's complement at `at`.
+sign-fill: Bytes -> I64 -> I64 -> I64 -> Unit
+sign-fill out at ow x =
+  let _ = set-le64 out at x in
+  fill-byte out (wrapping-add-i64 at 8) (if x < 0 then 255 else 0) (nat-of (wrapping-sub-i64 ow 8))
+
+fill-byte: Bytes -> I64 -> I64 -> Nat -> Unit
+fill-byte out at b k =
+  if k == 0 then ()
+    else
+      let _ = set-u8 out at b in
+      fill-byte out (wrapping-add-i64 at 1) b (k - 1)
+
+-- | `len` big-endian bytes from `src` at `p`, written as `ow` little-endian
+-- bytes at `at`, sign-extended. Longer input keeps its low `ow` bytes.
+from-big-endian: Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> Unit
+from-big-endian out at ow src p len =
+  let neg = 0 < len && 128 <= u8-at src p in
+  let _ = fill-byte out at (if neg then 255 else 0) (nat-of ow) in
+  reverse-into out at ow src p len 0 (nat-of len)
+
+reverse-into: Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
+reverse-into out at ow src p len j k =
+  if k == 0 then ()
+    else
+      let _ = if j < ow then set-u8 out (wrapping-add-i64 at j) (u8-at src (wrapping-sub-i64 (wrapping-add-i64 p len) (wrapping-add-i64 j 1))) else () in
+      reverse-into out at ow src p len (wrapping-add-i64 j 1) (k - 1)
