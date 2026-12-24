@@ -30,7 +30,8 @@ projects, or the Cinch project. Where this reader and the format disagree, the b
 
 **Conformance: 83 of the 84 parquet-testing files a reference reads, read here, give the same
 schema and the same values; the 84th uses ALP, which this reader refuses**
-(`run.py conformance`; 102 files at parquet-testing `dd09f358`, 2026-12-14).
+(`run.py conformance`; 102 files at parquet-testing `dd09f358`; Stage 3 at Cinch `078988572`
+with the whole patch series, cinch-arrow `e54baa8`, chatg, 2026-12-24).
 `conformance/run.py` reads each file with `pqread` and with a reference, and compares their
 text; the per-file outcomes land in `scratch/conformance/summary.txt`. The reference is pyarrow
 23.0.1 (Debian's `python3-pyarrow`), which reads 78 of the files. For a file pyarrow refuses,
