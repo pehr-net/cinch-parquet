@@ -35,10 +35,10 @@ def implementations():
     return {
         OURS: {"role": "cinch", "package": OURS, "version": None},
         "parquet-rs": {"role": "rust", "package": "parquet",
-                       "version": record.crate_version(HERE.parent / "competitors" / "Cargo.lock", "parquet"),
-                       "via": "competitors' C ABI (cmp_parquet_rs_*)"},
+                       "version": record.crate_version(HERE.parent / "routes" / "crates" / "Cargo.lock", "parquet"),
+                       "via": "cinch-bindings' crates route, competitors/' read and pages"},
         "pyarrow": {"role": "python", "package": "pyarrow", "version": record.dist_version("pyarrow"),
-                    "via": "competitors' C ABI, CPython embedded by pyo3; ParquetFile.read, use_threads=False"},
+                    "via": "cinch-bindings' pypi route, CPython embedded; ParquetFile.read, use_threads=False"},
     }
 
 

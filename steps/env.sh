@@ -13,11 +13,17 @@ PROGRAMS="$PORT_CACHE/programs"
 COMPETITORS="$PORT_CACHE/competitors"
 BENCH_DATA="$PORT_CACHE/bench-data"
 # The reference reader is pyarrow, the machine's python3-pyarrow (Arrow C++, Apache-2.0), which
-# its runner's owner installs; the Rust reference is the `parquet` crate, built by competitors/.
+# its runner's owner installs and the routes' embedded CPython imports; the Rust reference is the
+# `parquet` crate, built into the routes' bridge through competitors/.
 
 # Build ENTRY with Stage 3 at OPT into PROGRAMS, with any further arguments.
 stage3() {
   local entry=$1 opt=$2; shift 2
   CINCH_SHARED_CACHE="$CINCH_STAGE3_CACHE" "$CINCH_PROJECT" --stage "$CINCH_STAGE3" --root . \
     --out "$PROGRAMS" --opt "$opt" "$@" "$entry"
+}
+
+# The routes' sources, shipped from cinch-bindings as project/ (port.json, sources).
+need_routes() {
+  [ -d project/route ] || { echo "no route sources under project/ (port.json, sources)" >&2; exit 1; }
 }

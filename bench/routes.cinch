@@ -1,0 +1,97 @@
+-- | The `parquet` crate and pyarrow, as compare.cinch calls them: through cinch-bindings'
+-- `crates` and `pypi` routes (its project/README.md, "Calling Rust and Python"), each function
+-- declared below and called as declared, the way a Rust or a Python program calls them. The
+-- crate's side is competitors/' `read` and `pages`, the plain Rust a program writes around its
+-- reader; pyarrow's is the calls a Python user makes, call by call.
+--
+-- Each file is held once on each side, outside any timing: a `bytes::Bytes` for the crate and a
+-- Python `bytes` for pyarrow, so a timed call copies no file, as a program holding the file in
+-- memory reads it. The holds reach the caller only as the parameters of its continuation
+-- (`with-held`), which releases them when it returns. A call that fails gives `failed-i64`, so
+-- the answers disagree and the run fails.
+
+import data/bytes
+import data/core
+import data/list
+import route/held
+import route/py
+
+export Hold, with-held, pyarrow-ready, rs-read, rs-pages, py-read
+
+-- The crate, by the `crates` route.
+foreign import ccall "bytes::Bytes::copy_from_slice" bytes-of: Held -> [IO] Held
+foreign import ccall "parquet_competitors::read" crate-read: Held -> [IO] I64
+foreign import ccall "parquet_competitors::pages" crate-pages: Held -> [IO] I64
+
+-- pyarrow, by the `pypi` route: what its user writes.
+foreign import ccall "py:importlib.import_module" import-module: Held -> [IO] Held
+foreign import ccall "py:pyarrow.BufferReader" buffer-reader: Held -> [IO] Held
+foreign import ccall "py:pyarrow.parquet.ParquetFile" parquet-file: Held -> [IO] Held
+foreign import ccall "py:.read(use_threads=)" file-read: Held -> Held -> [IO] Held
+foreign import ccall "py:.num_rows" num-rows: Held -> [IO] I64
+foreign import ccall "py:.num_columns" num-columns: Held -> [IO] I64
+foreign import ccall "py:.column" column: Held -> I64 -> [IO] Held
+foreign import ccall "py:.null_count" null-count: Held -> [IO] I64
+
+-- | One file as each side holds it: the label, the bytes, the crate's `Bytes`, pyarrow's `bytes`.
+data Hold
+  | Hold: String -> Bytes -> Held -> Held -> Hold
+
+-- | Hold every (label, bytes) on both sides, run `k` over the holds, then release them.
+with-held: List (String, Bytes) -> (List Hold -> [IO] Int) -> [IO] Int
+with-held files k = hold-all files Nil k
+
+hold-all: List (String, Bytes) -> List Hold -> (List Hold -> [IO] Int) -> [IO] Int
+hold-all files acc k = case files of
+  Nil -> k (reverse acc)
+  Cons (label, f) rest -> do
+    r <- with-bytes f (\v -> bytes-of v)
+    p <- py-bytes f
+    got <- hold-all rest (Cons (Hold label f r p) acc) k
+    _ <- release r
+    _ <- release p
+    got
+
+-- | True once pyarrow.parquet imports, so its import is not timed.
+pyarrow-ready: Unit -> [IO] Bool
+pyarrow-ready _ = do
+  m <- with-text "pyarrow.parquet" (\n -> import-module n)
+  ok <- held-ok m
+  _ <- release m
+  ok
+
+-- | The crate's read of a held file.
+rs-read: Hold -> [IO] I64
+rs-read h = case h of Hold l f r p -> crate-read r
+
+-- | The crate's pages of a held file.
+rs-pages: Hold -> [IO] I64
+rs-pages h = case h of Hold l f r p -> crate-pages r
+
+-- | pyarrow's read of a held file, single-threaded: the table's values less its nulls.
+py-read: Hold -> [IO] I64
+py-read h = case h of
+  Hold l f r p -> do
+    reader <- buffer-reader p
+    pf <- parquet-file reader
+    no <- py-bool False
+    table <- file-read pf no
+    rows <- num-rows table
+    cols <- num-columns table
+    nulls <- nulls-of table 0 cols 0
+    _ <- release no
+    _ <- release table
+    _ <- release pf
+    _ <- release reader
+    if rows < 0 || cols < 0 || nulls < 0 then failed-i64
+      else wrapping-sub-i64 (wrapping-mul-i64 rows cols) nulls
+
+#[diverges]
+nulls-of: Held -> I64 -> I64 -> I64 -> [IO] I64
+nulls-of table i n acc =
+  if n <= i then acc
+    else do
+      c <- column table i
+      k <- null-count c
+      _ <- release c
+      if k < 0 then failed-i64 else nulls-of table (wrapping-add-i64 i 1) n (wrapping-add-i64 acc k)

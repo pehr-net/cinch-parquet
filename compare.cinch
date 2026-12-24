@@ -1,11 +1,13 @@
 -- | cinch-parquet against the libraries it competes with, in one process: the Rust `parquet`
--- crate's Arrow reader and pyarrow, through CPython embedded by `competitors/`, a C-ABI
--- library this program links. Built on Stage 3 and run by `run.py compare` (steps/compare.sh).
--- The pattern is cinch-flatbuffers' compare.cinch.
+-- crate's Arrow reader and pyarrow, called the way a Rust or Python program calls them, through
+-- cinch-bindings' `crates` and `pypi` routes (bench/routes.cinch). Built on Stage 3 with both
+-- routes and run by `run.py compare` (steps/compare.sh). The pattern is cinch-protobuf's
+-- compare.cinch.
 --
 --   compare NAME PATH [NAME PATH ...]
 --
--- Each file is read into memory once, before the rounds; every library reads those bytes.
+-- Each file is read into memory once, before the rounds, and held once on each side
+-- (bench/routes.cinch); every library reads those bytes, and no timed call copies them.
 -- Two workloads per file, each a call per library per round, timed by the runtime's
 -- monotonic clock around that one call, so no library pays process start-up:
 --
@@ -24,6 +26,7 @@
 
 import arrow/array
 import bench/pages
+import bench/routes
 import data/bytes
 import data/core
 import data/list
@@ -35,10 +38,6 @@ import parquet/load
 import parquet/read
 
 foreign import ccall "cinch_clock_monotonic_ns" now-ns: [IO] I64
-foreign import ccall "cmp_parquet_rs_read" raw-rs-read: I64 -> I64 -> [IO] I64
-foreign import ccall "cmp_parquet_rs_pages" raw-rs-pages: I64 -> I64 -> [IO] I64
-foreign import ccall "cmp_python_start" python-start: [IO] I64
-foreign import ccall "cmp_parquet_py_read" raw-py-read: I64 -> I64 -> [IO] I64
 
 -- | The rounds run: the first warms the caches and the libraries' code.
 rounds-wanted: Nat
@@ -61,55 +60,44 @@ cinch-read file = case read-parquet file of
   Err _ -> failed
   Ok t -> present t.batches 0
 
--- | The foreign sides. One function per foreign import: Stage 3 calls one only where it is
--- named, with every argument. The file's length is read after the call, so its bytes outlive it.
-rs-read: Bytes -> [IO] I64
-rs-read f = do
-  r <- raw-rs-read (bytes-data f) (bytes-len-i64 f)
-  if 0 <= bytes-len-i64 f then r else failed
-
-rs-pages: Bytes -> [IO] I64
-rs-pages f = do
-  r <- raw-rs-pages (bytes-data f) (bytes-len-i64 f)
-  if 0 <= bytes-len-i64 f then r else failed
-
-py-read: Bytes -> [IO] I64
-py-read f = do
-  r <- raw-py-read (bytes-data f) (bytes-len-i64 f)
-  if 0 <= bytes-len-i64 f then r else failed
-
-one: String -> String -> Bytes -> [IO] I64
-one workload name f =
+one: String -> String -> Hold -> [IO] I64
+one workload name h =
   if workload == "read" then
-    (if name == "cinch-parquet" then cinch-read f
-      else if name == "parquet-rs" then rs-read f
-      else py-read f)
-  else (if name == "cinch-parquet" then decompress-file f else rs-pages f)
+    (if name == "cinch-parquet" then cinch-read (held-file h)
+      else if name == "parquet-rs" then rs-read h
+      else py-read h)
+  else (if name == "cinch-parquet" then decompress-file (held-file h) else rs-pages h)
 
-timed: String -> String -> String -> Bytes -> [IO] Unit
-timed workload label name f = do
+held-file: Hold -> Bytes
+held-file h = case h of Hold l f r p -> f
+
+held-label: Hold -> String
+held-label h = case h of Hold l f r p -> l
+
+timed: String -> String -> Hold -> [IO] Unit
+timed workload name h = do
   t0 <- now-ns
-  s <- one workload name f
+  s <- one workload name h
   t1 <- now-ns
-  say (foldr string-concat "" [workload, ":", label, " ", name, " ", string-from-i64 (wrapping-sub-i64 t1 t0), " ", string-from-i64 s])
+  say (foldr string-concat "" [workload, ":", held-label h, " ", name, " ", string-from-i64 (wrapping-sub-i64 t1 t0), " ", string-from-i64 s])
 
-files: List (String, Bytes) -> [IO] Unit
-files fs = case fs of
+files: List Hold -> [IO] Unit
+files hs = case hs of
   Nil -> ()
-  Cons (label, f) rest -> do
-    _ <- timed "read" label "cinch-parquet" f
-    _ <- timed "read" label "parquet-rs" f
-    _ <- timed "read" label "pyarrow" f
-    _ <- timed "pages" label "cinch-parquet" f
-    _ <- timed "pages" label "parquet-rs" f
+  Cons h rest -> do
+    _ <- timed "read" "cinch-parquet" h
+    _ <- timed "read" "parquet-rs" h
+    _ <- timed "read" "pyarrow" h
+    _ <- timed "pages" "cinch-parquet" h
+    _ <- timed "pages" "parquet-rs" h
     files rest
 
-rounds: Nat -> List (String, Bytes) -> [IO] Int
-rounds k fs =
+rounds: Nat -> List Hold -> [IO] Int
+rounds k hs =
   if k == 0 then 0
     else do
-      _ <- files fs
-      rounds (k - 1) fs
+      _ <- files hs
+      rounds (k - 1) hs
 
 -- | Each NAME PATH pair's file, read whole; None when a pair is incomplete or a file unread.
 load: List String -> List (String, Bytes) -> [IO] Option (List (String, Bytes))
@@ -132,6 +120,6 @@ main = do
       case got of
         None -> 2
         Some fs -> do
-          started <- python-start
-          if eq-i64 started 0 then rounds rounds-wanted fs else 3
+          ready <- pyarrow-ready ()
+          if ready then with-held fs (\hs -> rounds rounds-wanted hs) else 3
     _ -> 64

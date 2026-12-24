@@ -1,8 +1,7 @@
-# The libraries cinch-parquet competes with, the Rust `parquet` crate's Arrow reader and
-# pyarrow (through an embedded CPython), behind a C ABI that compare.cinch calls (src/lib.rs).
-# Built as a shared library: a Cinch program's runtime is itself a Rust static library, and two
-# in one link both define Rust's allocator; the program finds it at run time through its rpath.
-# Pattern and reasons from cinch-flatbuffers' competitors/. Built and run on the VM only.
+# The Rust side of cinch-parquet's bench and conformance: the plain functions a program writes
+# around the `parquet` crate for compare.cinch's workloads (src/lib.rs), a dependency of
+# routes/crates through which compare.cinch calls them by cinch-bindings' `crates` route; and
+# pq2ipc, the crate as conformance's second judge. Built and run on the VM only.
 [package]
 name = "parquet-competitors"
 version = "0.1.0"
@@ -14,7 +13,6 @@ publish = false
 
 [lib]
 name = "parquet_competitors"
-crate-type = ["cdylib"]
 
 # The conformance run's second judge: the crate's reading of a file pyarrow refuses, written as
 # an Arrow IPC file that pyarrow then reads (src/bin/pq2ipc.rs).
@@ -34,13 +32,7 @@ arrow-array = "60"
 arrow-ipc = "60"
 # MIT. The buffer type the parquet crate reads a file from.
 bytes = "1"
-# MIT OR Apache-2.0. CPython, embedded, to call pyarrow in the same process. A binding over C,
-# since CPython is C: there is no Rust-native Python to call it from.
-pyo3 = { version = "0.30.1", features = ["auto-initialize"] }
 
-# A panic must never unwind into Cinch, which cannot take one across the C ABI.
-[profile.dev]
-panic = "abort"
-
+# pq2ipc's build; routes/crates sets the profile compare.cinch's bridge is built with.
 [profile.release]
 panic = "abort"

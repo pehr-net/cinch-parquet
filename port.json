@@ -13,7 +13,8 @@
   "bench",
   "competitors/Cargo.toml",
   "competitors/Cargo.lock",
-  "competitors/src"
+  "competitors/src",
+  "routes/crates"
  ],
  "sources": {
   "cinch-arrow": {
@@ -21,13 +22,35 @@
     "arrow/array.cinch",
     "arrow/buf.cinch"
    ]
+  },
+  "cinch-bindings": {
+   "ship": [
+    "project"
+   ]
   }
  },
  "steps": {
   "fetch": {
-   "help": "parquet-testing at its pin and the crates competitors/ locks, running none of them",
+   "help": "parquet-testing at its pin, the crates competitors/ locks and routes/crates' crates (resolving its lock into PORT_SRC if missing), running none of them",
    "sandbox": "fetch",
    "script": "steps/fetch.sh"
+  },
+  "lock": {
+   "help": "bring back the lockfiles the fetch step resolved: routes/crates/Cargo.lock, and competitors/Cargo.lock when it changed; writes those files",
+   "sandbox": "build",
+   "script": "steps/lock.sh",
+   "bring_back": [
+    {
+     "from": "routes-Cargo.lock",
+     "to": "routes/crates/Cargo.lock",
+     "as": "file"
+    },
+    {
+     "from": "competitors-Cargo.lock",
+     "to": "competitors/Cargo.lock",
+     "as": "file"
+    }
+   ]
   },
   "conformance": {
    "help": "the reader and the writer on every parquet-testing file, against pyarrow; the report into scratch/conformance/; argument: the optimisation level (2)",
@@ -42,7 +65,7 @@
    ]
   },
   "compare": {
-   "help": "this reader against the parquet crate and pyarrow on the same files; the record into bench/results/",
+   "help": "this reader against the parquet crate and pyarrow on the same files, both through cinch-bindings' routes; the record into bench/results/",
    "sandbox": "build",
    "script": "steps/compare.sh",
    "timing": true,

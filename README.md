@@ -72,9 +72,11 @@ This reader is timed against the libraries it competes with inside one Cinch pro
 (`compare.cinch`, built on the patched Stage 3 (cinch-patch-series) at `--opt 2`): the Rust `parquet`
 crate's Arrow reader (60.2.0) and pyarrow (Debian's 23.0.1, `ParquetFile.read` with
 `use_threads=False`, through CPython embedded in the same process). Both are reached through
-`competitors/`, a shared library the program links and calls through `foreign import ccall`,
-as cinch-flatbuffers does. Each library is timed by the runtime's monotonic clock around one
-call, and all must give the same answer:
+cinch-bindings' `crates` and `pypi` routes (`bench/routes.cinch`), as cinch-protobuf does: the
+crate through `competitors/`' `read` and `pages`, the plain Rust a program writes around its
+reader, and pyarrow call by call, as a Python program calls it. Each file is held once on each
+side before the rounds, so no timed call copies it. Each library is timed by the runtime's
+monotonic clock around one call, and all must give the same answer:
 
 ```
 run.py compare
@@ -153,7 +155,8 @@ table shape: what it tells is where the time goes, not how other files will fare
   configures; each script reads the places it needs from its environment (`steps/env.sh`).
 
   ```
-  run.py fetch              # parquet-testing at its pin and competitors/' crates, once
+  run.py fetch              # parquet-testing at its pin, competitors/' and routes/crates' crates, once
+  run.py lock               # the lockfiles fetch resolved, brought back to commit
   run.py conformance        # every parquet-testing file, read here and by pyarrow; the report into scratch/conformance/
   run.py compare            # this reader, the parquet crate and pyarrow, timed (a timing step)
   run.py entry -- pqread.cinch /path/on/that/machine.parquet   # any entry, with arguments
@@ -168,9 +171,10 @@ table shape: what it tells is where the time goes, not how other files will fare
   from `../cinch-arrow` as they stand. A change this reader needs there goes to the session
   working in cinch-arrow, as a note.
 - **A port is measured against the libraries it competes with, in one process.** As
-  cinch-flatbuffers does (its README, "Working here"): `compare.cinch` calls the Rust crate
-  and pyarrow through `competitors/`, a C-ABI shared library, times each on one clock, and
-  requires the same answer from all three.
+  cinch-protobuf does: `compare.cinch` calls the Rust crate and pyarrow through cinch-bindings'
+  routes, with no shim of ours in the timed path, times each on one clock, and requires the
+  same answer from all three. A call the routes cannot make goes to cinch-bindings'
+  `docs/gaps.md`.
 - **Friction goes to `friction.md` in cinch-patch-series**, through the hub session that keeps it.
 - **Licence.** Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). parquet-testing is
   Apache-2.0 (its `LICENSE.txt` at the pin), read on the VM and never copied here.
@@ -223,8 +227,9 @@ tree's children (a5). Both were rewritten (a helper function; a `Nat` depth thro
 | `pqread.cinch`, `conformance/run.py` | The conformance reader, and the run that compares it with pyarrow |
 | `pqwrite.cinch`, `conformance/write.py` | The writer's probe (read a file, write it back), and the run that has pyarrow read what it wrote |
 | `profile.cinch` | Reads a file `K` times and nothing else, for a profiler (the `profile` step) |
-| `compare.cinch`, `bench/` | The bench: `pages` (decompression alone), `make.py` (the files), `compare.py` (medians and the record), `record.py` (private-runner's portbench copy) |
-| `competitors/` | The `parquet` crate and pyarrow behind a C ABI, as a shared library `compare.cinch` links, and `pq2ipc`, the crate as conformance's second judge; built on the VM only |
+| `compare.cinch`, `bench/` | The bench: `pages` (decompression alone), `routes` (the crate and pyarrow as the routes call them), `make.py` (the files), `compare.py` (medians and the record), `record.py` (private-runner's portbench copy) |
+| `competitors/` | The plain Rust around the `parquet` crate that the routes' bridge builds in, and `pq2ipc`, the crate as conformance's second judge; built on the VM only |
+| `routes/crates/` | The routes' crates manifest and lockfile: configuration only |
 | `port.json`, `steps/` | What ships to the machine set aside for Cinch, and the steps run there |
 | `upstream.json` | The third-party pins (parquet-format, parquet-testing), each with its licence and the modules it informs; bench records carry them |
 | `scratch/` | A run's leavings, ignored by git |
