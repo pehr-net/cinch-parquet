@@ -1,8 +1,20 @@
 -- | False bounds: the store of parquet/alp's `floats` with its limit one byte too loose.
 import data/bytes as bytes
+import data/nat as nat
+
+-- | The last position with 3 bytes after it, one too many for the store.
+last3: (b: Bytes) -> { lim: I64 | lim + 3 <= bytes/len-i64 b }
+last3 b =
+  let n = bytes/len-i64 b in
+  if 3 <= n then
+      let lim-n = nat/from-i64 n - 3 in
+      nat/to-i64 lim-n
+    else -3
 
 put-f32: Bytes -> I64 -> F32 -> Unit
-put-f32 dst o x = if 0 <= o && o <= wrapping-sub-i64 (bytes/len-i64 dst) 3 then bytes/store-le32-at dst o (f32-bits x) else ()
+put-f32 dst o x =
+  let lim = last3 dst in
+  if 0 <= o && o <= lim then bytes/store-le32-at dst o (f32-bits x) else ()
 
 main: [IO] Int
 main = let _ = put-f32 (bytes/new 16) 4 (i64-to-f32 1) in 0
