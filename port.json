@@ -209,5 +209,199 @@
    "pages:gzip": "decompress every page of the gzip-compressed file, decoding nothing",
    "pages:lz4": "decompress every page of the lz4-compressed file, decoding nothing"
   }
- }}
+ }},
+ "environment": {
+  "trusted-base": {
+   "obligation-generation": {
+    "relied_on_by": "every claim"
+   },
+   "arithmetic-checker": {
+    "relied_on_by": [
+     "parser/bounds",
+     "parser/no-fault",
+     "kernel/bounds",
+     "kernel/no-overflow",
+     "kernel/bounded-output"
+    ]
+   },
+   "bit-vector-checker": {
+    "relied_on_by": [
+     "kernel/no-overflow",
+     "kernel/matches-reference"
+    ]
+   },
+   "sat-checker": {
+    "not_relied_on": "no prim the port reaches carries a body marked justify verify; arrow/buf's prims are trusted, in the row arrow-raw-loads"
+   },
+   "core-recheck": {
+    "relied_on_by": "every claim"
+   },
+   "compiler-build": {
+    "relied_on_by": "every claim"
+   },
+   "lowering": {
+    "relied_on_by": "every claim"
+   },
+   "runtime": {
+    "relied_on_by": [
+     "parser/bounds",
+     "parser/no-fault",
+     "kernel/bounds",
+     "kernel/no-overflow",
+     "kernel/bounded-output",
+     "kernel/matches-reference"
+    ]
+   },
+   "declared-preconditions": {
+    "relied_on_by": [
+     "parser/bounds",
+     "parser/no-fault",
+     "kernel/bounds",
+     "kernel/no-overflow"
+    ]
+   },
+   "foreign-code": {
+    "relied_on_by": [
+     "effects/pure-core",
+     "effects/capability-only"
+    ]
+   },
+   "effect-checker": {
+    "assumed": "a function whose type shows no effect has none, the ways past the checker that the kit's source check knows aside",
+    "relied_on_by": [
+     "effects/pure-core",
+     "effects/capability-only",
+     "effects/foreign-listed"
+    ],
+    "tested": "four false programs, each taking one of those ways, are refused",
+    "note": "the soundness of Cinch's effect checker is under audit; a way nobody has found would be missed"
+   },
+   "arrow-raw-loads": {
+    "assumed": "cinch-arrow's arrow/buf stays inside the memory it is given: 17 prims, twelve of which load by address, and foreign/managed, which keeps a mapped file open",
+    "relied_on_by": [
+     "effects/pure-core",
+     "effects/capability-only"
+    ],
+    "tested": "cinch-arrow's own suite and claims; here only that conformance reads the arrays back",
+    "note": "kernel/bounds stops at the page decoders, so no claim here speaks of those loads"
+   },
+   "library-codecs": {
+    "assumed": "the standard library's snappy, gzip, zstd and lz4 stay in bounds, end, and give back the bytes that were compressed",
+    "relied_on_by": [
+     "kernel/bounds",
+     "kernel/bounded-output"
+    ],
+    "tested": "conformance, over parquet-testing's compressed files",
+    "note": "no proof here covers them, and gzip takes no limit on its output"
+   },
+   "lemmas-used": {
+    "assumed": "where a decoder moves a position by a size (past), it has first compared that size with the room left, as past-advances and past-stays require",
+    "relied_on_by": [
+     "kernel/no-overflow"
+    ],
+    "tested": "tests/malformed.cinch and conformance/malformed.py, a page or file for each overflow found",
+    "note": "read from the source; the checker does not hold a call to a lemma's conditions"
+   },
+   "single-value-steps": {
+    "assumed": "the loops apply each proved step once to every value and store the result in its place",
+    "relied_on_by": [
+     "kernel/matches-reference"
+    ],
+    "tested": "conformance against pyarrow and the parquet crate"
+   },
+   "limit-at-most-default": {
+    "assumed": "the caller's limit is at most 2147483647 bytes, which keeps counts within the entry and stream lemmas",
+    "relied_on_by": [
+     "kernel/matches-reference"
+    ],
+    "tested": "nothing",
+    "note": "read-parquet gives that limit; a caller of read-parquet-limit may give more, and nothing refuses it"
+   },
+   "memory-and-stack": {
+    "assumed": "memory and stack suffice: running out of either is outside every claim",
+    "relied_on_by": "every claim",
+    "tested": "nothing",
+    "note": "conformance/malformed.py bounds what a crafted file can ask for, not what a large valid one needs"
+   },
+   "platform": {
+    "assumed": "64-bit Linux",
+    "relied_on_by": "every claim",
+    "tested": "conformance, on the test machines only"
+   }
+  },
+  "isolation": {
+   "files": {
+    "excluded_by": [
+     "effects/pure-core"
+    ],
+    "not_shown": "parquet/load, which reads a file for the programs pqread and pqwrite, is outside the claim"
+   },
+   "standard-streams": {
+    "excluded_by": [
+     "effects/pure-core"
+    ],
+    "not_shown": "the claim is of the library, not of the programs pqread and pqwrite"
+   },
+   "network": {
+    "excluded_by": [
+     "effects/pure-core"
+    ],
+    "not_shown": "the claim is of the library, not of the programs pqread and pqwrite"
+   },
+   "environment-variables": {
+    "excluded_by": [
+     "effects/pure-core"
+    ],
+    "not_shown": "the claim is of the library, not of the programs pqread and pqwrite"
+   },
+   "processes": {
+    "excluded_by": [
+     "effects/pure-core"
+    ],
+    "not_shown": "the claim is of the library, not of the programs pqread and pqwrite"
+   },
+   "clock": {
+    "excluded_by": [
+     "effects/pure-core"
+    ],
+    "not_shown": "the claim is of the library, not of the programs pqread and pqwrite"
+   },
+   "randomness": {
+    "excluded_by": [
+     "effects/pure-core"
+    ],
+    "not_shown": "the claim is of the library, not of the programs pqread and pqwrite"
+   },
+   "foreign-calls": {
+    "excluded_by": [
+     "effects/foreign-listed"
+    ],
+    "not_shown": "the runtime built-ins the standard library and arrow/buf use, which the list leaves out"
+   },
+   "raw-memory": {
+    "open": "the writer and the arrays go through cinch-arrow's arrow/buf, which can load by address from a mapped file; the effects claims name those prims and trust them",
+    "not_shown": "that every such load is in bounds, which is cinch-arrow's to show"
+   },
+   "caller-buffers": {
+    "open": "read from the source: the reader copies a page out of the caller's bytes and writes only to buffers it allocates. The type cannot say so, since a store into a Bytes shows in no type",
+    "not_shown": "that no write reaches a buffer the caller holds"
+   },
+   "input-changed-by-task": {
+    "open": "not tried for this port; DEFLATE's owner found that plain dd48b4847 refuses a program handing one Bytes to two tasks",
+    "not_shown": "anything about this reader: no claim here keeps that rule checked"
+   },
+   "input-changed-by-foreign-code": {
+    "open": "no Cinch proof can see it: a caller that shares the bytes with foreign code must not let it write during a call",
+    "not_shown": "a change could give a wrong answer; a page is copied before it is decoded, and each access is still tested against its length"
+   },
+   "input-changed-by-another-process": {
+    "open": "read-parquet takes a Bytes, which parquet/load fills by reading the file whole; a caller could pass bytes that another process can change",
+    "not_shown": "a change could give a wrong answer; each access is still tested against its length"
+   },
+   "memory-exhaustion": {
+    "open": "the runtime stops the program. A caller's limit bounds each buffer, not their sum, and groups nest at most 64 deep",
+    "not_shown": "how much memory a file needs, the standard library's codecs included"
+   }
+  }
+ }
 }
