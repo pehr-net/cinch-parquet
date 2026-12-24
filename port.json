@@ -379,7 +379,7 @@
     "not_shown": "the runtime built-ins the standard library and arrow/buf use, which the list leaves out"
    },
    "raw-memory": {
-    "open": "the writer and the arrays go through cinch-arrow's arrow/buf, which can load by address from a mapped file; the effects claims name those prims and trust them",
+    "open": "the arrays go through cinch-arrow's arrow/buf, which holds loads by address, named and trusted in the effects claims. By its owner's reading none runs on an array this port reads or builds; one runs only when a caller gives the writer arrays from a mapped Arrow file",
     "not_shown": "that every such load is in bounds, which is cinch-arrow's to show"
    },
    "caller-buffers": {
