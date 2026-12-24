@@ -68,12 +68,6 @@ one workload name h =
       else py-read h)
   else (if name == "cinch-parquet" then decompress-file (held-file h) else rs-pages h)
 
-held-file: Hold -> Bytes
-held-file h = case h of Hold l f r p -> f
-
-held-label: Hold -> String
-held-label h = case h of Hold l f r p -> l
-
 timed: String -> String -> Hold -> [IO] Unit
 timed workload name h = do
   t0 <- now-ns

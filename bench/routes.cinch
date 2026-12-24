@@ -16,7 +16,7 @@ import data/list
 import route/held
 import route/py
 
-export Hold, with-held, pyarrow-ready, rs-read, rs-pages, py-read
+export Hold, held-label, held-file, with-held, pyarrow-ready, rs-read, rs-pages, py-read
 
 -- The crate, by the `crates` route.
 foreign import ccall "bytes::Bytes::copy_from_slice" bytes-of: Held -> [IO] Held
@@ -36,6 +36,14 @@ foreign import ccall "py:.null_count" null-count: Held -> [IO] I64
 -- | One file as each side holds it: the label, the bytes, the crate's `Bytes`, pyarrow's `bytes`.
 data Hold
   | Hold: String -> Bytes -> Held -> Held -> Hold
+
+-- | A held file's label.
+held-label: Hold -> String
+held-label h = case h of Hold l f r p -> l
+
+-- | A held file's bytes, as this library reads them.
+held-file: Hold -> Bytes
+held-file h = case h of Hold l f r p -> f
 
 -- | Hold every (label, bytes) on both sides, run `k` over the holds, then release them.
 with-held: List (String, Bytes) -> (List Hold -> [IO] Int) -> [IO] Int
