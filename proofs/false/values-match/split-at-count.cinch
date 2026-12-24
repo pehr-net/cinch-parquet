@@ -1,9 +1,9 @@
--- | A false version of proofs/values-check's split32-to: the value may be one past the last. The prover must refuse it.
+-- | A false version of proofs/values-check's split-to2: the value may be one past the last. The prover must refuse it.
 
 import parquet/column (split-pos)
 
-proof split32-to: (count: I64) -> (b: I64) -> (i: I64) -> (b-lo: le-i64 0 b == True) -> (b-hi: lt-i64 b 4 == True) -> (i-lo: le-i64 0 i == True) -> (i-hi: le-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> lt-i64 (split-pos count b i) (split-pos count (wrapping-add-i64 b 1) 0) == True
-split32-to count b i b-lo b-hi i-lo i-hi most = by bv_decide
+proof split-to2: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: le-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> lt-i64 (split-pos count 2 i) (split-pos count 3 0) == True
+split-to2 count i i-lo i-hi most = by bv_decide
 
 main: Unit -> Int
 main _ = 0

@@ -32,10 +32,21 @@ bit-bytes-least bits lo hi = by bv_decide
 
 -- Bit-packed and run-length values (Encodings.md, "Run Length Encoding / Bit-Packing Hybrid") ----
 
--- | A value of `bw` bits written from bit `s` of a word, whatever bits lie below and above it, is
--- read back. 56 bits and a shift below 8 is what one word holds.
-proof field-reads-back: (x: I64) -> (below: I64) -> (above: I64) -> (s: I64) -> (bw: I64) -> (s-lo: le-i64 0 s == True) -> (s-hi: lt-i64 s 8 == True) -> (bw-lo: le-i64 1 bw == True) -> (bw-hi: le-i64 bw 56 == True) -> field-of (bit-or-i64 (bit-and-i64 below (wrapping-sub-i64 (wrapping-shl-i64 1 (wrapping-i64-to-u32 s)) 1)) (bit-or-i64 (wrapping-shl-i64 (bit-and-i64 x (wrapping-sub-i64 (wrapping-shl-i64 1 (wrapping-i64-to-u32 bw)) 1)) (wrapping-i64-to-u32 s)) (wrapping-shl-i64 above (wrapping-i64-to-u32 (wrapping-add-i64 s bw))))) s (wrapping-sub-i64 (wrapping-shl-i64 1 (wrapping-i64-to-u32 bw)) 1) == bit-and-i64 x (wrapping-sub-i64 (wrapping-shl-i64 1 (wrapping-i64-to-u32 bw)) 1)
-field-reads-back x below above s bw s-lo s-hi bw-lo bw-hi = by bv_decide
+-- | A value packed from bit `s` of a word: its bit `j` is bit `s + j` of the word, for the 56
+-- bits that a word holds past any shift below 8.
+proof field-bit: (w: I64) -> (s: I64) -> (j: I64) -> (s-lo: le-i64 0 s == True) -> (s-hi: lt-i64 s 8 == True) -> (j-lo: le-i64 0 j == True) -> (j-hi: lt-i64 j 56 == True) -> (bit-and-i64 (wrapping-shr-i64 (field-of w s (-1)) (wrapping-i64-to-u32 j)) 1) == (bit-and-i64 (wrapping-shr-i64 w (wrapping-i64-to-u32 (wrapping-add-i64 s j))) 1)
+field-bit w s j s-lo s-hi j-lo j-hi = by bv_decide
+
+-- | Of those bits the mask keeps its own and clears the rest.
+proof field-masked: (w: I64) -> (s: I64) -> (m: I64) -> field-of w s m == bit-and-i64 (field-of w s (-1)) m
+field-masked w s m = by bv_decide
+
+-- | The mask of `bw` bits holds bits 0 to `bw - 1`, and none above.
+proof mask-keeps: (bw: I64) -> (j: I64) -> (bw-lo: le-i64 0 bw == True) -> (bw-hi: lt-i64 bw 57 == True) -> (j-lo: le-i64 0 j == True) -> (j-hi: lt-i64 j bw == True) -> (bit-and-i64 (wrapping-shr-i64 (wrapping-sub-i64 (wrapping-shl-i64 1 (wrapping-i64-to-u32 bw)) 1) (wrapping-i64-to-u32 j)) 1) == 1
+mask-keeps bw j bw-lo bw-hi j-lo j-hi = by bv_decide
+
+proof mask-clears: (bw: I64) -> (j: I64) -> (bw-lo: le-i64 0 bw == True) -> (bw-hi: lt-i64 bw 57 == True) -> (j-lo: le-i64 bw j == True) -> (j-hi: lt-i64 j 64 == True) -> (bit-and-i64 (wrapping-shr-i64 (wrapping-sub-i64 (wrapping-shl-i64 1 (wrapping-i64-to-u32 bw)) 1) (wrapping-i64-to-u32 j)) 1) == 0
+mask-clears bw j bw-lo bw-hi j-lo j-hi = by bv_decide
 
 -- | A run is filled a word at a time: byte `j` of the word is the value.
 proof run-byte: (v: I64) -> (j: I64) -> (lo: le-i64 0 j == True) -> (hi: lt-i64 j 8 == True) -> field-of (pattern8 v) (wrapping-shl-i64 j 3) 255 == bit-and-i64 v 255
@@ -75,12 +86,31 @@ entry64-inside i n lo hi most = by bv_decide
 
 -- BYTE_STREAM_SPLIT ---------------------------------------------------------------
 
--- | Byte `b` of value `i` lies in stream `b` and in no other: 32-bit values, four streams.
-proof split32-from: (count: I64) -> (b: I64) -> (i: I64) -> (b-lo: le-i64 0 b == True) -> (b-hi: lt-i64 b 4 == True) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> le-i64 (split-pos count b 0) (split-pos count b i) == True
-split32-from count b i b-lo b-hi i-lo i-hi most = by bv_decide
+-- | Byte `b` of value `i` lies in stream `b` and in no other: 32-bit values, four streams, a
+-- lemma for each end of each.
+proof split-from0: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> le-i64 (split-pos count 0 0) (split-pos count 0 i) == True
+split-from0 count i i-lo i-hi most = by bv_decide
 
-proof split32-to: (count: I64) -> (b: I64) -> (i: I64) -> (b-lo: le-i64 0 b == True) -> (b-hi: lt-i64 b 4 == True) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> lt-i64 (split-pos count b i) (split-pos count (wrapping-add-i64 b 1) 0) == True
-split32-to count b i b-lo b-hi i-lo i-hi most = by bv_decide
+proof split-to0: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> lt-i64 (split-pos count 0 i) (split-pos count 1 0) == True
+split-to0 count i i-lo i-hi most = by bv_decide
+
+proof split-from1: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> le-i64 (split-pos count 1 0) (split-pos count 1 i) == True
+split-from1 count i i-lo i-hi most = by bv_decide
+
+proof split-to1: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> lt-i64 (split-pos count 1 i) (split-pos count 2 0) == True
+split-to1 count i i-lo i-hi most = by bv_decide
+
+proof split-from2: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> le-i64 (split-pos count 2 0) (split-pos count 2 i) == True
+split-from2 count i i-lo i-hi most = by bv_decide
+
+proof split-to2: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> lt-i64 (split-pos count 2 i) (split-pos count 3 0) == True
+split-to2 count i i-lo i-hi most = by bv_decide
+
+proof split-from3: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> le-i64 (split-pos count 3 0) (split-pos count 3 i) == True
+split-from3 count i i-lo i-hi most = by bv_decide
+
+proof split-to3: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> lt-i64 (split-pos count 3 i) (split-pos count 4 0) == True
+split-to3 count i i-lo i-hi most = by bv_decide
 
 decimal: String -> F64
 decimal s = f64-from-decimal (to-bytes s)

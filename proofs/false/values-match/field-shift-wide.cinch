@@ -1,9 +1,9 @@
--- | A false version of proofs/values-check's field-reads-back: the shift may be 8 to 15, so a wide value passes the word. The prover must refuse it.
+-- | A false version of proofs/values-check's field-bit: the shift may be 8 to 15, so the last bits lie past the word. The prover must refuse it.
 
 import parquet/rle (field-of)
 
-proof field-reads-back: (x: I64) -> (below: I64) -> (above: I64) -> (s: I64) -> (bw: I64) -> (s-lo: le-i64 0 s == True) -> (s-hi: lt-i64 s 16 == True) -> (bw-lo: le-i64 1 bw == True) -> (bw-hi: le-i64 bw 56 == True) -> field-of (bit-or-i64 (bit-and-i64 below (wrapping-sub-i64 (wrapping-shl-i64 1 (wrapping-i64-to-u32 s)) 1)) (bit-or-i64 (wrapping-shl-i64 (bit-and-i64 x (wrapping-sub-i64 (wrapping-shl-i64 1 (wrapping-i64-to-u32 bw)) 1)) (wrapping-i64-to-u32 s)) (wrapping-shl-i64 above (wrapping-i64-to-u32 (wrapping-add-i64 s bw))))) s (wrapping-sub-i64 (wrapping-shl-i64 1 (wrapping-i64-to-u32 bw)) 1) == bit-and-i64 x (wrapping-sub-i64 (wrapping-shl-i64 1 (wrapping-i64-to-u32 bw)) 1)
-field-reads-back x below above s bw s-lo s-hi bw-lo bw-hi = by bv_decide
+proof field-bit: (w: I64) -> (s: I64) -> (j: I64) -> (s-lo: le-i64 0 s == True) -> (s-hi: lt-i64 s 16 == True) -> (j-lo: le-i64 0 j == True) -> (j-hi: lt-i64 j 56 == True) -> (bit-and-i64 (wrapping-shr-i64 (field-of w s (-1)) (wrapping-i64-to-u32 j)) 1) == (bit-and-i64 (wrapping-shr-i64 w (wrapping-i64-to-u32 (wrapping-add-i64 s j))) 1)
+field-bit w s j s-lo s-hi j-lo j-hi = by bv_decide
 
 main: Unit -> Int
 main _ = 0
