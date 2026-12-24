@@ -27,3 +27,21 @@ stage3() {
 need_routes() {
   [ -d project/route ] || { echo "no route sources under project/ (port.json, sources)" >&2; exit 1; }
 }
+
+# Build cinch-project from the run's own project/ and point CINCH_PROJECT at it: a --route build
+# refuses a driver whose route sources differ from the ones the run ships. The sources are copied
+# into PORT_CACHE, so their path is the same every run and an unchanged driver is not rebuilt;
+# the copy's manifest names the compiler tree's cinch-bootstrap crate, with scalar-imports where
+# that crate has it, as the runner's own driver is built.
+own_driver() {
+  local src="$PORT_CACHE/driver/project" features=()
+  mkdir -p "$PORT_CACHE/driver" && rm -rf "$src" && cp -a project "$src" || return
+  sed -i "s|^cinch-bootstrap = .*|cinch-bootstrap = { path = \"$CINCH_STAGE3_TREE/tools/cinch-bootstrap\" }|" "$src/Cargo.toml"
+  grep -qF "$CINCH_STAGE3_TREE" "$src/Cargo.toml" || { echo "project/Cargo.toml names no cinch-bootstrap" >&2; return 1; }
+  if grep -qr 'fn import_scalars' "$CINCH_STAGE3_TREE/tools/cinch-bootstrap/src"; then
+    features=(--features scalar-imports)
+  fi
+  cargo build --release --offline --quiet --manifest-path "$src/Cargo.toml" \
+    --target-dir "$PORT_CACHE/driver/target" --bin cinch-project "${features[@]}" || return
+  CINCH_PROJECT="$PORT_CACHE/driver/target/release/cinch-project"
+}
