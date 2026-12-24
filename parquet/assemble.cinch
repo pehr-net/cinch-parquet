@@ -96,17 +96,22 @@ set-bit b s =
   let at = wrapping-shr-i64 s 3 in
   set-u8 b at (bit-or-i64 (u8-at b at) (wrapping-shl-i64 1 (wrapping-i64-to-u32 (bit-and-i64 s 7))))
 
--- | The validity of the slots `(e, r)`: valid where `def >= nd`. Returns the
--- bitmap and the null count; no bitmap when `nd` is negative (never null) or
--- every slot is valid.
-validity: Leaf -> I64 -> I64 -> I64 -> I64 -> (Bytes, I64)
-validity l e r nd n =
-  if nd < 0 || nd <= 0 && all-slots l e then (bytes-new 0, 0)
+-- | The slots `(e, r)` and their validity, valid where `def >= nd`: the slot
+-- count, then the bitmap and the null count. No bitmap when `nd` is negative
+-- (never null) or every slot is valid. One pass over the levels finds both: the
+-- bitmap is sized for every entry, which bounds the slots, so it may be longer
+-- than the slots need.
+slots-validity: Leaf -> I64 -> I64 -> I64 -> (I64, (Bytes, I64))
+slots-validity l e r nd =
+  if nd < 0 || nd <= 0 && all-slots l e then (count-slots l e r, (bytes-new 0, 0))
     else
-      let bits = bytes-new (nat-of (wrapping-shr-i64 (wrapping-add-i64 n 7) 3)) in
-      let valid = if all-slots l e then valid-flat l.defs l.maxdef nd bits 0 0 (nat-of l.lcount)
-                  else valid-bits l.defs l.reps l.maxdef l.maxrep e r nd bits 0 0 0 (nat-of l.lcount) in
-      if eq-i64 valid n then (bytes-new 0, 0) else (bits, wrapping-sub-i64 n valid)
+      let bits = bytes-new (nat-of (wrapping-shr-i64 (wrapping-add-i64 l.lcount 7) 3)) in
+      if all-slots l e then
+          let n = l.lcount in
+          let valid = valid-flat l.defs l.maxdef nd bits 0 0 (nat-of n) in
+          (n, if eq-i64 valid n then (bytes-new 0, 0) else (bits, wrapping-sub-i64 n valid))
+        else case valid-bits l.defs l.reps l.maxdef l.maxrep e r nd bits 0 0 0 (nat-of l.lcount) of
+          (n, valid) -> (n, if eq-i64 valid n then (bytes-new 0, 0) else (bits, wrapping-sub-i64 n valid))
 
 -- | A flat column's validity. Eight entries at a time when all eight are defined (one load
 -- of their levels, one byte of bitmap); entry by entry otherwise.
@@ -127,9 +132,11 @@ valid-flat defs md nd bits i valid k =
       valid-flat defs md nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 valid 1) (k - 1)
     else valid-flat defs md nd bits (wrapping-add-i64 i 1) valid (k - 1)
 
-valid-bits: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> I64
+-- | The slots `(e, r)` among the entries, and how many of them are valid; sets the
+-- valid ones' bits.
+valid-bits: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> (I64, I64)
 valid-bits defs reps md mr e r nd bits i s valid k =
-  if k == 0 then valid
+  if k == 0 then (s, valid)
     else if lv-slot defs reps mr e r i then
       if nd <= lv-def defs md i then
           -- inline store, friction 43: back to the helper once patched
@@ -210,30 +217,34 @@ value-of d leaves n e r nd =
   if d == 0 then Err "schema nests too deep"
     else case leaf-of leaves (first-leaf n) of
       Err x -> Err x
-      Ok l ->
-        let count = count-slots l e r in
-        let valid = validity l e r nd count in
-        let kind = own-type n in
-        if 0 <= n.leaf then leaf-array l n.el kind e r count valid
-          else if is-map-group n then (case n.kids of
-            SCons kv SEnd -> case kids-of (d - 1) leaves kv.kids kv.sdef kv.srep Nil of
-              Err x -> Err x
-              Ok kids ->
-                let entries = element-type kind in
-                let elems = count-slots l kv.sdef kv.srep in
-                Ok (make kind count valid (list-offsets l e r kv.sdef kv.srep count) (bytes-new 0)
-                  [make entries elems (bytes-new 0, 0) (bytes-new 0) (bytes-new 0) kids])
-            _ -> Err "map group without its key_value child")
-          else if is-list-group n then (case list-element n of
-            Some (c, same) ->
-              let elem = if same then value-of (d - 1) leaves c c.sdef c.srep -1 else array-of (d - 1) leaves (only-kid c) c.sdef c.srep in
-              (case elem of
-                Err x -> Err x
-                Ok a -> Ok (make kind count valid (list-offsets l e r c.sdef c.srep count) (bytes-new 0) [a]))
-            None -> Err "list group without a repeated child")
-          else case kids-of (d - 1) leaves n.kids e r Nil of
-            Err x -> Err x
-            Ok kids -> Ok (make kind count valid (bytes-new 0) (bytes-new 0) kids)
+      Ok l -> case slots-validity l e r nd of
+        (count, valid) -> value-in (d - 1) leaves n e r l count valid
+
+-- | `value-of` once the slots are counted and their validity found; `d` is the depth
+-- left below this node.
+value-in: Nat -> List Leaf -> SNode -> I64 -> I64 -> Leaf -> I64 -> (Bytes, I64) -> Result String ArrowArray
+value-in d leaves n e r l count valid =
+  let kind = own-type n in
+  if 0 <= n.leaf then leaf-array l n.el kind e r count valid
+    else if is-map-group n then (case n.kids of
+      SCons kv SEnd -> case kids-of d leaves kv.kids kv.sdef kv.srep Nil of
+        Err x -> Err x
+        Ok kids ->
+          let entries = element-type kind in
+          let elems = count-slots l kv.sdef kv.srep in
+          Ok (make kind count valid (list-offsets l e r kv.sdef kv.srep count) (bytes-new 0)
+            [make entries elems (bytes-new 0, 0) (bytes-new 0) (bytes-new 0) kids])
+      _ -> Err "map group without its key_value child")
+    else if is-list-group n then (case list-element n of
+      Some (c, same) ->
+        let elem = if same then value-of d leaves c c.sdef c.srep -1 else array-of d leaves (only-kid c) c.sdef c.srep in
+        (case elem of
+          Err x -> Err x
+          Ok a -> Ok (make kind count valid (list-offsets l e r c.sdef c.srep count) (bytes-new 0) [a]))
+      None -> Err "list group without a repeated child")
+    else case kids-of d leaves n.kids e r Nil of
+      Err x -> Err x
+      Ok kids -> Ok (make kind count valid (bytes-new 0) (bytes-new 0) kids)
 
 kids-of: Nat -> List Leaf -> SNodes -> I64 -> I64 -> List ArrowArray -> Result String (List ArrowArray)
 kids-of d leaves ns e r acc = case ns of
