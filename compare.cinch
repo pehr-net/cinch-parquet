@@ -47,7 +47,7 @@ failed: I64
 failed = wrapping-sub-i64 (wrapping-sub-i64 0 9223372036854775807) 1
 
 say: String -> [IO] Unit
-say s = ioWrite (string-to-bytes (string-concat s "\n"))
+say s = ioWrite (string/to-bytes (string/concat s "\n"))
 
 -- | Over every batch and column, its length less its nulls.
 present: List Batch -> I64 -> I64
@@ -73,7 +73,7 @@ timed workload name h = do
   t0 <- now-ns
   s <- one workload name h
   t1 <- now-ns
-  say (foldr string-concat "" [workload, ":", held-label h, " ", name, " ", string-from-i64 (wrapping-sub-i64 t1 t0), " ", string-from-i64 s])
+  say (foldr string/concat "" [workload, ":", held-label h, " ", name, " ", string/from-i64 (wrapping-sub-i64 t1 t0), " ", string/from-i64 s])
 
 files: List Hold -> [IO] Unit
 files hs = case hs of
@@ -107,7 +107,7 @@ load words acc = case words of
 
 main: [IO] Int
 main = do
-  words <- process-args
+  words <- process/args
   case words of
     Ok ws -> do
       got <- load ws Nil

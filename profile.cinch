@@ -21,7 +21,7 @@ import parquet/load
 import parquet/read
 
 say: String -> [IO] Unit
-say s = ioWrite (string-to-bytes (string-concat s "\n"))
+say s = ioWrite (string/to-bytes (string/concat s "\n"))
 
 present: List Batch -> I64 -> I64
 present bs acc = case bs of
@@ -37,20 +37,20 @@ reads file k acc =
 
 main: [IO] Int
 main = do
-  words <- process-args
+  words <- process/args
   case words of
     Ok (Cons path (Cons count Nil)) -> do
       got <- slurp path
       case got of
         None -> 2
         Some file -> do
-          _ <- say (string-from-i64 (reads file (nat-of-text count) 0))
+          _ <- say (string/from-i64 (reads file (nat-of-text count) 0))
           0
     _ -> 64
 
 nat-of-text: String -> Nat
 nat-of-text s = case atoi s of
-  Ok v -> (case checked-nat-from-i64 v of
+  Ok v -> (case nat/checked-from-i64 v of
     Some n -> n
     None -> 1)
   Err _ -> 1

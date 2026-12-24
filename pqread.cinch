@@ -32,7 +32,7 @@ import parquet/load
 import parquet/read
 
 say: String -> [IO] Unit
-say s = ioWrite (string-to-bytes (string-concat s "\n"))
+say s = ioWrite (string/to-bytes (string/concat s "\n"))
 
 -- Types, as pyarrow writes them ----------------------------------------------
 
@@ -44,27 +44,27 @@ unit-text u = case u of
   Nano -> "ns"
 
 cat: List String -> String
-cat xs = foldr string-concat "" xs
+cat xs = foldr string/concat "" xs
 
 type-text: Nat -> ArrowType -> String
 type-text d t =
   if d == 0 then "?" else case t of
     TNull -> "null"
     TBool -> "bool"
-    TInt w s -> cat [if s then "int" else "uint", string-from-i64 w]
+    TInt w s -> cat [if s then "int" else "uint", string/from-i64 w]
     TFloat w -> if eq-i64 w 16 then "halffloat" else if eq-i64 w 32 then "float" else "double"
-    TDecimal w p s -> cat ["decimal", string-from-i64 w, "(", string-from-i64 p, ", ", string-from-i64 s, ")"]
+    TDecimal w p s -> cat ["decimal", string/from-i64 w, "(", string/from-i64 p, ", ", string/from-i64 s, ")"]
     TDate w -> if eq-i64 w 32 then "date32[day]" else "date64[ms]"
-    TTime u w -> cat ["time", string-from-i64 w, "[", unit-text u, "]"]
+    TTime u w -> cat ["time", string/from-i64 w, "[", unit-text u, "]"]
     TTimestamp u tz -> cat ["timestamp[", unit-text u, (case tz of
-      Some z -> string-concat ", tz=" z
+      Some z -> string/concat ", tz=" z
       None -> ""), "]"]
     TDuration u -> cat ["duration[", unit-text u, "]"]
     TUtf8 -> "string"
     TBinary -> "binary"
     TLargeUtf8 -> "large_string"
     TLargeBinary -> "large_binary"
-    TFixedBinary w -> cat ["fixed_size_binary[", string-from-i64 w, "]"]
+    TFixedBinary w -> cat ["fixed_size_binary[", string/from-i64 w, "]"]
     TList f -> cat ["list<", field-text (d - 1) f, ">"]
     TStruct fs -> cat ["struct<", fields-text (d - 1) (fields-list fs), ">"]
     TMap f _ -> (case f.atype of
@@ -87,7 +87,7 @@ fields-text d fs = case fs of
 -- Values ---------------------------------------------------------------------
 
 push-str: BytesBuilder %1 -> String -> BytesBuilder
-push-str bb s = bb-push-bytes bb (string-to-bytes s)
+push-str bb s = bytes-builder/push-bytes bb (string/to-bytes s)
 
 hex-digit: I64 -> I64
 hex-digit v = if v < 10 then wrapping-add-i64 48 v else wrapping-add-i64 87 v
@@ -96,8 +96,8 @@ push-hex: BytesBuilder %1 -> Bytes -> I64 -> Nat -> BytesBuilder
 push-hex bb b i k =
   if k == 0 then bb
     else
-      let v = if 0 <= i && i < bytes-len-i64 b then u8-to-i64 (bytes-get-u8-at b i) else 0 in
-      let bb2 = bb-push-u8 (bb-push-u8 bb (wrapping-i64-to-u8 (hex-digit (wrapping-shr-i64 v 4)))) (wrapping-i64-to-u8 (hex-digit (bit-and-i64 v 15))) in
+      let v = if 0 <= i && i < bytes/len-i64 b then u8-to-i64 (bytes/get-u8-at b i) else 0 in
+      let bb2 = bytes-builder/push-u8 (bytes-builder/push-u8 bb (wrapping-i64-to-u8 (hex-digit (wrapping-shr-i64 v 4)))) (wrapping-i64-to-u8 (hex-digit (bit-and-i64 v 15))) in
       push-hex bb2 b (wrapping-add-i64 i 1) (k - 1)
 
 push-bytes: BytesBuilder %1 -> String -> Option Buf -> BytesBuilder
@@ -105,7 +105,7 @@ push-bytes bb tag ob = case ob of
   None -> push-str bb "null"
   Some b ->
     let raw = buf-bytes b in
-    push-str (push-hex (push-str (push-str bb "\"") tag) raw 0 (nat-of (bytes-len-i64 raw))) "\""
+    push-str (push-hex (push-str (push-str bb "\"") tag) raw 0 (nat-of (bytes/len-i64 raw))) "\""
 
 -- | Hex of a 64-bit word's bits, most significant first.
 push-word: BytesBuilder %1 -> I64 -> I64 -> Nat -> BytesBuilder
@@ -113,7 +113,7 @@ push-word bb x shift k =
   if k == 0 then bb
     else
       let v = bit-and-i64 (wrapping-u64-to-i64 (wrapping-shr-u64 (wrapping-i64-to-u64 x) (wrapping-i64-to-u32 shift))) 15 in
-      push-word (bb-push-u8 bb (wrapping-i64-to-u8 (hex-digit v))) x (wrapping-sub-i64 shift 4) (k - 1)
+      push-word (bytes-builder/push-u8 bb (wrapping-i64-to-u8 (hex-digit v))) x (wrapping-sub-i64 shift 4) (k - 1)
 
 push-float: BytesBuilder %1 -> Option F64 -> BytesBuilder
 push-float bb ov = case ov of
@@ -133,7 +133,7 @@ value d bb a i =
         Some False -> "false"
         None -> "null")
       TInt 64 False -> (case arr-int a i of
-        Some x -> push-str bb (string-from-u64 (wrapping-i64-to-u64 x))
+        Some x -> push-str bb (string/from-u64 (wrapping-i64-to-u64 x))
         None -> push-str bb "null")
       TFloat _ -> push-float bb (arr-float a i)
       TDecimal _ _ _ -> push-bytes bb "d" (arr-fixed a i)
@@ -148,7 +148,7 @@ value d bb a i =
         _ -> push-str bb "\"?\"")
       TStruct fs -> push-str (members (d - 1) (push-str bb "{") (fields-list fs) (arr-children a) i True) "}"
       _ -> (case arr-int a i of
-        Some x -> push-str bb (string-from-i64 x)
+        Some x -> push-str bb (string/from-i64 x)
         None -> push-str bb "\"?\"")
 
 -- | `k` slots of `c` from `s`, comma-separated; `pairs` writes a map entry
@@ -197,11 +197,11 @@ dump: Table -> Bytes
 dump t =
   let head = cat (map (\f -> cat ["field ", field-text 64 f, "\n"]) t.schema) in
   let total = foldr (\b acc -> wrapping-add-i64 b.rows acc) 0 t.batches in
-  bb-finish (columns (push-str (bb-with-capacity 4096) (cat [head, "rows ", string-from-i64 total, "\n"])) t t.schema 0)
+  bytes-builder/finish (columns (push-str (bytes-builder/with-capacity 4096) (cat [head, "rows ", string/from-i64 total, "\n"])) t t.schema 0)
 
 main: [IO] Int
 main = do
-  words <- process-args
+  words <- process/args
   case words of
     Ok (Cons path Nil) -> do
       got <- slurp path
@@ -211,7 +211,7 @@ main = do
           2
         Some file -> case read-parquet file of
           Err e -> do
-            _ <- say (string-concat "error " e)
+            _ <- say (string/concat "error " e)
             2
           Ok t -> do
             _ <- ioWrite (dump t)

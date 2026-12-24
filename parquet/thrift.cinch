@@ -66,7 +66,7 @@ data Cur = { cbuf: Bytes, cst: Bytes }
 
 cur-new: Bytes -> I64 -> Cur
 cur-new b start =
-  let st = bytes-new 16 in
+  let st = bytes/new 16 in
   let _ = set-le64 st 0 start in
   Cur { cbuf = b, cst = st }
 
@@ -84,9 +84,9 @@ byte: Cur -> I64
 byte c =
   let p = cur-pos c in
   let b = c.cbuf in
-  if 0 <= p && p < bytes-len-i64 b then
+  if 0 <= p && p < bytes/len-i64 b then
       let _ = set-le64 c.cst 0 (wrapping-add-i64 p 1) in
-      u8-to-i64 (bytes-get-u8-at b p)
+      u8-to-i64 (bytes/get-u8-at b p)
     else
       let _ = fail c in
       0
@@ -95,7 +95,7 @@ byte c =
 skip: Cur -> I64 -> Unit
 skip c n =
   let p = cur-pos c in
-  if 0 <= n && n <= wrapping-sub-i64 (bytes-len-i64 c.cbuf) p then set-le64 c.cst 0 (wrapping-add-i64 p n) else fail c
+  if 0 <= n && n <= wrapping-sub-i64 (bytes/len-i64 c.cbuf) p then set-le64 c.cst 0 (wrapping-add-i64 p n) else fail c
 
 -- | An unsigned LEB128 varint of at most ten bytes.
 varint: Cur -> I64
@@ -149,7 +149,7 @@ read-val c d t =
       if d == 0 then
           let _ = fail c in
           ThNone
-        else ThStruct (read-fields c (d - 1) 0 (nat-of (bytes-len-i64 c.cbuf)) TFEnd)
+        else ThStruct (read-fields c (d - 1) 0 (nat-of (bytes/len-i64 c.cbuf)) TFEnd)
     else if eq-i64 t 13 then
       let _ = skip c 16 in
       ThNone
@@ -168,7 +168,7 @@ read-list c d =
   let small = wrapping-shr-i64 h 4 in
   let n = if eq-i64 small 15 then varint c else small in
   let t = bit-and-i64 h 15 in
-  if n < 0 || wrapping-sub-i64 (bytes-len-i64 c.cbuf) (cur-pos c) < n then
+  if n < 0 || wrapping-sub-i64 (bytes/len-i64 c.cbuf) (cur-pos c) < n then
       let _ = fail c in
       ThNone
     else ThList (read-elems c d t (nat-of n) TVEnd)
@@ -190,7 +190,7 @@ read-map: Cur -> Nat -> TVal
 read-map c d =
   let n = varint c in
   if eq-i64 n 0 then ThNone
-    else if n < 0 || wrapping-sub-i64 (bytes-len-i64 c.cbuf) (cur-pos c) < n then
+    else if n < 0 || wrapping-sub-i64 (bytes/len-i64 c.cbuf) (cur-pos c) < n then
       let _ = fail c in
       ThNone
     else
@@ -230,4 +230,4 @@ rev-fields xs acc = case xs of
 
 -- | The struct at the cursor.
 read-struct: Cur -> TFields
-read-struct c = read-fields c max-depth 0 (nat-of (bytes-len-i64 c.cbuf)) TFEnd
+read-struct c = read-fields c max-depth 0 (nat-of (bytes/len-i64 c.cbuf)) TFEnd

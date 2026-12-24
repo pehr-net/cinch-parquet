@@ -156,7 +156,7 @@ list-element n = case n.kids of
       else if 0 <= c.el.ptype then Some (c, True)
       else case c.kids of
         SCons _ SEnd ->
-          if c.el.ename == "array" || c.el.ename == string-concat n.el.ename "_tuple" then Some (c, True) else Some (c, False)
+          if c.el.ename == "array" || c.el.ename == string/concat n.el.ename "_tuple" then Some (c, True) else Some (c, False)
         _ -> Some (c, True)
   _ -> None
 

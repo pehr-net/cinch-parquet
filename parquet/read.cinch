@@ -31,7 +31,7 @@ data Parsed = { pmeta: FileMeta, proot: SNode, pleaves: List SNode }
 
 parse-file: Bytes -> Result String Parsed
 parse-file file =
-  if eq-i64 (le32-at file (wrapping-sub-i64 (bytes-len-i64 file) 4)) 0x45524150 then Err "encrypted footer"
+  if eq-i64 (le32-at file (wrapping-sub-i64 (bytes/len-i64 file) 4)) 0x45524150 then Err "encrypted footer"
     else case file-meta file of
       None -> Err "not a Parquet file, or its footer does not decode"
       Some m -> case schema-tree m.schema of
@@ -43,7 +43,7 @@ read-leaves: Bytes -> List SNode -> List ColMeta -> List Leaf -> Result String (
 read-leaves file nodes chunks acc = case (nodes, chunks) of
   (Nil, Nil) -> Ok (reverse acc)
   (Cons n ns, Cons cm cs) -> case read-chunk file cm n.el.ptype n.el.type-len n.sdef n.srep of
-    Err e -> Err (string-concat n.el.ename (string-concat ": " e))
+    Err e -> Err (string/concat n.el.ename (string/concat ": " e))
     Ok l -> read-leaves file ns cs (Cons l acc)
   _ -> Err "a row group's column chunks do not match the schema's leaves"
 
@@ -51,7 +51,7 @@ columns: List Leaf -> SNodes -> List ArrowArray -> Result String (List ArrowArra
 columns leaves ns acc = case ns of
   SEnd -> Ok (reverse acc)
   SCons n rest -> case assemble-column leaves n of
-    Err e -> Err (string-concat n.el.ename (string-concat ": " e))
+    Err e -> Err (string/concat n.el.ename (string/concat ": " e))
     Ok a -> columns leaves rest (Cons a acc)
 
 batches: Bytes -> Parsed -> List RowGroup -> List Batch -> Result String (List Batch)

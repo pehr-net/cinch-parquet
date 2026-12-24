@@ -44,7 +44,7 @@ int-field fs id dflt = case fget fs id of
 bin-field: TFields -> I64 -> Bytes
 bin-field fs id = case fget fs id of
   Some (ThBin b) -> b
-  _ -> bytes-new 0
+  _ -> bytes/new 0
 
 struct-field: TFields -> I64 -> Option TFields
 struct-field fs id = case fget fs id of
@@ -57,7 +57,7 @@ list-field fs id = case fget fs id of
   _ -> Nil
 
 text-of: Bytes -> String
-text-of b = from-option "" (string-from-bytes b)
+text-of b = option/from "" (string/from-bytes b)
 
 -- | A union's variant: the id of the one field it holds, and that field's
 -- struct (empty for the variants that carry none).
@@ -135,7 +135,7 @@ key-value v = case v of
 -- then "PAR1"), with the file's leading "PAR1" checked too.
 file-meta: Bytes -> Option FileMeta
 file-meta b =
-  let n = bytes-len-i64 b in
+  let n = bytes/len-i64 b in
   let flen = le32-at b (wrapping-sub-i64 n 8) in
   let start = wrapping-sub-i64 (wrapping-sub-i64 n 8) flen in
   if n < 12 || ne-i64 (le32-at b 0) 0x31524150 || ne-i64 (le32-at b (wrapping-sub-i64 n 4)) 0x31524150 || start < 4 then None

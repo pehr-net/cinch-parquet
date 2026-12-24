@@ -59,5 +59,5 @@ page file codec h at =
 
 sized: Option Bytes -> I64 -> I64
 sized got n = case got of
-  Some b -> if eq-i64 (bytes-len-i64 b) n then 0 else 1
+  Some b -> if eq-i64 (bytes/len-i64 b) n then 0 else 1
   None -> 1

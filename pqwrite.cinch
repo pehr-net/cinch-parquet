@@ -12,7 +12,7 @@ import data/bytes
 import data/core
 import data/list
 import data/option
-import data/path (path-from-string)
+import data/path
 import data/result
 import data/string
 import effect/file
@@ -23,23 +23,23 @@ import parquet/write
 import text/strconv (atoi)
 
 say: String -> [IO] Unit
-say s = ioWrite (string-to-bytes (string-concat s "\n"))
+say s = ioWrite (string/to-bytes (string/concat s "\n"))
 
 put-file: String -> Bytes -> [IO] Int
 put-file path b = do
-  made <- file-create (path-from-string path)
+  made <- file/create (path/from-string path)
   case made of
     Err _ -> 4
     Ok f -> do
-      wrote <- file-write f b
-      closed <- file-close f
+      wrote <- file/write f b
+      closed <- file/close f
       case wrote of
         Err _ -> 4
         Ok _ -> 0
 
 main: [IO] Int
 main = do
-  words <- process-args
+  words <- process/args
   case words of
     Ok (Cons src (Cons dst (Cons c Nil))) -> case atoi c of
       Err _ -> 64
@@ -49,11 +49,11 @@ main = do
           None -> 2
           Some file -> case read-parquet file of
             Err e -> do
-              _ <- say (string-concat "error " e)
+              _ <- say (string/concat "error " e)
               2
             Ok t -> case write-parquet t codec of
               Err e -> do
-                _ <- say (string-concat "error " e)
+                _ <- say (string/concat "error " e)
                 3
               Ok out -> put-file dst out
     _ -> 64
