@@ -198,7 +198,7 @@ Rules learnt by compiling, which the compiler now states plainly where it refuse
 - a1. Constructor names are global across imports: two modules that both export `TInt` cannot
   both be imported whole. The message names both modules and both ways out (`as`, `hiding`).
 - a2. `data` and `of` are reserved and cannot name a variable; the message says so.
-- a4. `nat-to-i64` needs evidence that the `Nat` fits in an `I64`; the message gives three ways
+- a4. `data/nat`'s `to-i64` needs evidence that the `Nat` fits in an `I64`; the message gives three ways
   to supply it.
 - a6. A loop is recursion with a `Nat` fuel argument, so every loop over bytes or pages
   carries a fuel count that the reader's own bounds already guarantee.
