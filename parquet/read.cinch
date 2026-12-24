@@ -42,19 +42,21 @@ read-leaves file nodes chunks acc = case (nodes, chunks) of
     Ok l -> read-leaves file ns cs (Cons l acc)
   _ -> Err "a row group's column chunks do not match the schema's leaves"
 
-columns: List Leaf -> SNodes -> List ArrowArray -> Result String (List ArrowArray)
-columns leaves ns acc = case ns of
+-- | The top-level fields' arrays, each of the row group's `rows`.
+columns: List Leaf -> SNodes -> I64 -> List ArrowArray -> Result String (List ArrowArray)
+columns leaves ns rows acc = case ns of
   SEnd -> Ok (reverse acc)
   SCons n rest -> case assemble-column leaves n of
     Err e -> Err (string/concat n.el.ename (string/concat ": " e))
-    Ok a -> columns leaves rest (Cons a acc)
+    Ok a -> if ne-i64 a.len rows then Err (string/concat n.el.ename ": holds another number of rows than its row group")
+      else columns leaves rest rows (Cons a acc)
 
 batches: Bytes -> Parsed -> List RowGroup -> List Batch -> Result String (List Batch)
 batches file p groups acc = case groups of
   Nil -> Ok (reverse acc)
   Cons g rest -> case read-leaves file p.pleaves g.columns Nil of
     Err e -> Err e
-    Ok leaves -> case columns leaves p.proot.kids Nil of
+    Ok leaves -> case columns leaves p.proot.kids g.rg-rows Nil of
       Err e -> Err e
       Ok cols -> batches file p rest (Cons (Batch { rows = g.rg-rows, columns = cols }) acc)
 

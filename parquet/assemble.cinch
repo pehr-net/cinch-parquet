@@ -20,7 +20,7 @@
 -- of a fixed or variable byte array), everything else as stored. Byte
 -- arrays keep the leaf's bytes and get offsets with a null's empty slot.
 
-import arrow/array (arrays-of, ArraysEnd, ArrowArray, ArrowType, fixed-bytes, NoDict, TBool, TDecimal, TList, TMap, TNull, TTimestamp)
+import arrow/array (arrays-of, ArraysEnd, ArrowArray, ArrowType, fixed-bytes, NoDict, TBool, TDecimal, TInt, TList, TMap, TNull, TTimestamp)
 import arrow/buf (Buf, buf-of, nat-of)
 -- `data-bytes`, not `bytes`: the selection from parquet/bytes also binds `bytes/`, and
 -- both modules export `set-u8`.
@@ -225,13 +225,14 @@ value-in d leaves n e r l count valid =
   let kind = own-type n in
   if 0 <= n.leaf then leaf-array l n.el kind e r count valid
     else if is-map-group n then (case n.kids of
-      SCons kv SEnd -> case kids-of d leaves kv.kids kv.sdef kv.srep Nil of
-        Err x -> Err x
-        Ok kids ->
-          let entries = element-type kind in
-          let elems = count-slots l kv.sdef kv.srep in
-          Ok (make kind count valid (list-offsets l e r kv.sdef kv.srep count) (data-bytes/new 0)
-            [make entries elems (data-bytes/new 0, 0) (data-bytes/new 0) (data-bytes/new 0) kids])
+      SCons kv SEnd ->
+        let elems = count-slots l kv.sdef kv.srep in
+        case kids-of d leaves kv.kids kv.sdef kv.srep elems Nil of
+          Err x -> Err x
+          Ok kids ->
+            let entries = element-type kind in
+            Ok (make kind count valid (list-offsets l e r kv.sdef kv.srep count) (data-bytes/new 0)
+              [make entries elems (data-bytes/new 0, 0) (data-bytes/new 0) (data-bytes/new 0) kids])
       _ -> Err "map group without its key_value child")
     else if is-list-group n then (case list-element n of
       Some (c, same) ->
@@ -240,16 +241,19 @@ value-in d leaves n e r l count valid =
           Err x -> Err x
           Ok a -> Ok (make kind count valid (list-offsets l e r c.sdef c.srep count) (data-bytes/new 0) [a]))
       None -> Err "list group without a repeated child")
-    else case kids-of d leaves n.kids e r Nil of
+    else case kids-of d leaves n.kids e r count Nil of
       Err x -> Err x
       Ok kids -> Ok (make kind count valid (data-bytes/new 0) (data-bytes/new 0) kids)
 
-kids-of: Nat -> List Leaf -> SNodes -> I64 -> I64 -> List ArrowArray -> Result String (List ArrowArray)
-kids-of d leaves ns e r acc = case ns of
+-- | The fields of a struct or map entry of `want` slots; each column chunk states its own
+-- count, so one that gives another number of slots is refused.
+kids-of: Nat -> List Leaf -> SNodes -> I64 -> I64 -> I64 -> List ArrowArray -> Result String (List ArrowArray)
+kids-of d leaves ns e r want acc = case ns of
   SEnd -> Ok (reverse acc)
   SCons n rest -> case array-of d leaves n e r of
     Err x -> Err x
-    Ok a -> kids-of d leaves rest e r (Cons a acc)
+    Ok a -> if ne-i64 a.len want then Err (string/concat n.el.ename ": holds another number of values than its siblings")
+      else kids-of d leaves rest e r want (Cons a acc)
 
 -- | A top-level field's array: the slots (0, 0), one per row.
 assemble-column: List Leaf -> SNode -> Result String ArrowArray
@@ -278,6 +282,7 @@ leaf-array: Leaf -> Element -> ArrowType -> I64 -> I64 -> I64 -> (Bytes, I64) ->
 leaf-array l el kind e r count valid =
   if is-null-type kind then Ok (ArrowArray { kind = TNull, len = count, nulls = count, validity = empty (), offsets = empty (),
                                               values = empty (), sizes = empty (), variadic = Nil, children = ArraysEnd, dict = NoDict })
+    else if not (int-fits kind l.width) then Err "integer type wider than its column"
     else if eq-i64 l.width 0 then
       case kind of
         TDecimal bits _ _ ->
@@ -297,6 +302,13 @@ leaf-array l el kind e r count valid =
           let out = data-bytes/new (nat-of size) in
           let _ = spread l e r c out in
           Ok (make kind count valid (data-bytes/new 0) out Nil)
+
+-- | An integer type, whose width the file gives, is one Arrow has and no wider than the
+-- column's values.
+int-fits: ArrowType -> I64 -> Bool
+int-fits t width = case t of
+  TInt bits _ -> (eq-i64 bits 8 || eq-i64 bits 16 || eq-i64 bits 32 || eq-i64 bits 64) && wrapping-shr-i64 bits 3 <= width
+  _ -> True
 
 is-null-type: ArrowType -> Bool
 is-null-type t = case t of

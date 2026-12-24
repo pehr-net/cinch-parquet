@@ -108,11 +108,14 @@ read-chunk file cm ptype tlen maxdef maxrep =
   let w = phys-width ptype tlen in
   let total = cm.nvalues in
   let start = chunk-start cm in
-  if eq-i64 total 0 then Ok (Leaf { lcount = 0, maxdef = maxdef, maxrep = maxrep, defs = bytes/new 0, reps = bytes/new 0,
+  if eq-i64 ptype 7 && tlen < 1 then Err "FIXED_LEN_BYTE_ARRAY width below 1"
+    else if eq-i64 total 0 then Ok (Leaf { lcount = 0, maxdef = maxdef, maxrep = maxrep, defs = bytes/new 0, reps = bytes/new 0,
                                    nv = 0, width = w, ptype = ptype, vals = bytes/new 0, offs = bytes/new 4, data = bytes/new 0 })
     else if total < 0 || start < 4 || cm.compressed < 0 || wrapping-sub-i64 (bytes/len-i64 file) start < cm.compressed then Err "column chunk outside the file"
+    else if 2147483647 < total then Err "column chunk holds more than 2147483647 values"
+    else if times-within total w 4611686018427387903 < 0 then Err "column chunk's values are too large"
     else
-      let acc = new-acc total maxdef maxrep w total cm.uncompressed in
+      let acc = new-acc total maxdef maxrep w total (if cm.uncompressed <= data-limit then cm.uncompressed else 0) in
       case pages file cm.codec ptype w maxdef maxrep total (wrapping-add-i64 start cm.compressed) start acc None (nat-of (bytes/len-i64 file)) of
         Err e -> Err e
         Ok a ->
@@ -129,6 +132,8 @@ pages file codec ptype w maxdef maxrep total end pos acc dict k =
       Some (h, at) ->
         let next = wrapping-add-i64 at h.csize in
         if h.csize < 0 || wrapping-sub-i64 (bytes/len-i64 file) at < h.csize then Err "page outside the file"
+          else if 2147483647 < h.usize then Err "page larger than 2147483647 bytes"
+          else if eq-i64 h.page-type 2 && times-within h.nvals (if 0 < w then w else 4) h.usize < 0 then Err "dictionary page holds fewer entries than it claims"
           else if eq-i64 h.page-type 2 then
             case decompress codec (slice file at h.csize) h.usize of
               None -> Err (string/concat "dictionary page does not decompress: " (codec-name codec))
@@ -151,11 +156,19 @@ pages file codec ptype w maxdef maxrep total end pos acc dict k =
           else pages file codec ptype w maxdef maxrep total end next acc dict (k - 1)
 
 -- | Levels of one page into `dst` from slot `at`: `n` of them from the
--- hybrid in [p, end).
+-- hybrid in [p, end), none above `maxl`; only a maximum that is not all ones
+-- leaves room in its bits for one that is.
 levels: Bytes -> I64 -> I64 -> I64 -> I64 -> Bytes -> I64 -> Bool
 levels body p end maxl n dst at =
   if p < 0 || end < p || bytes/len-i64 body < end then False
-    else eq-i64 (rle-decode body p end (bit-width maxl) n dst at 1) n
+    else eq-i64 (rle-decode body p end (bit-width maxl) n dst at 1) n && (eq-i64 (bit-and-i64 maxl (wrapping-add-i64 maxl 1)) 0 || none-above dst maxl at (nat-of n))
+
+-- | None of the `k` levels from `i` is above `maxl`.
+none-above: Bytes -> I64 -> I64 -> Nat -> Bool
+none-above levs maxl i k =
+  if k == 0 then True
+    else if maxl < u8-at levs i then False
+    else none-above levs maxl (wrapping-add-i64 i 1) (k - 1)
 
 -- | How many of the `n` levels from `at` are `maxdef`: the page's values.
 present: Bytes -> I64 -> I64 -> I64 -> I64 -> Nat -> I64
@@ -202,7 +215,7 @@ page-v2 acc file pos h codec ptype w maxdef maxrep total dict =
   let at = nl acc in
   let lv = wrapping-add-i64 h.rep-len h.def-len in
   if n < 0 || wrapping-sub-i64 total at < n then Err "data page holds more levels than its chunk"
-    else if h.rep-len < 0 || h.def-len < 0 || h.csize < lv || h.usize < lv then Err "page v2 level lengths exceed the page"
+    else if h.rep-len < 0 || h.def-len < 0 || h.csize < h.rep-len || wrapping-sub-i64 h.csize h.rep-len < h.def-len || h.usize < lv then Err "page v2 level lengths exceed the page"
     else
       let raw = slice file pos lv in
       let reps-ok = if 0 < maxrep then levels raw 0 h.rep-len maxrep n acc.areps at else True in
@@ -270,6 +283,14 @@ pair-b: (I64, I64) -> I64
 pair-b p = case p of
   (_, y) -> y
 
+-- | The most bytes a chunk's byte arrays may add up to: their offsets, like Arrow's, are 32-bit.
+data-limit: I64
+data-limit = 2147483647
+
+-- | Whether `more` bytes, 0 or more, still fit after the chunk's byte arrays so far.
+data-fits: Acc -> I64 -> Bool
+data-fits acc more = more <= wrapping-sub-i64 data-limit (nd acc)
+
 advance: Acc -> I64 -> Result String Acc
 advance acc count =
   let _ = set-le64 acc.st 8 (wrapping-add-i64 (nvals acc) count) in
@@ -308,6 +329,7 @@ plain-strings: Acc -> Bytes -> I64 -> I64 -> I64 -> I64 -> Nat -> Result String 
 plain-strings acc body p end j count k =
   let total = plain-total body p end 0 k in
   if total < 0 then Err "PLAIN byte array outside the page"
+    else if not (data-fits acc total) then Err "byte arrays pass 2147483647 bytes"
     else
       let used = nd acc in
       let buf = grow acc.adata used (wrapping-add-i64 used total) in
@@ -418,6 +440,7 @@ gather-strings: Acc -> Acc -> I64 -> Bytes -> I64 -> I64 -> Nat -> Result String
 gather-strings acc d dn idx j count k =
   let total = gather-total d.aoffs dn idx 0 0 k in
   if total < 0 then Err "dictionary index out of range"
+    else if not (data-fits acc total) then Err "byte arrays pass 2147483647 bytes"
     else
       let used = nd acc in
       let buf = grow acc.adata used (wrapping-add-i64 used total) in
@@ -479,6 +502,7 @@ concat-values acc body q end lens j count k =
     else
       let len = le64-at lens (wrapping-mul-i64 8 j) in
       if len < 0 || wrapping-sub-i64 end q < len then Err "DELTA_LENGTH_BYTE_ARRAY bytes outside the page"
+        else if not (data-fits acc len) then Err "byte arrays pass 2147483647 bytes"
         else concat-values (push-value acc body q len j) body (wrapping-add-i64 q len) end lens (wrapping-add-i64 j 1) count (k - 1)
 
 -- | DELTA_BYTE_ARRAY: prefix lengths, suffix lengths, then the suffixes;
@@ -500,6 +524,7 @@ prefixed acc body q end pre suf j count prev prev-len k =
       let pl = le64-at pre (wrapping-mul-i64 8 j) in
       let sl = le64-at suf (wrapping-mul-i64 8 j) in
       if pl < 0 || prev-len < pl || sl < 0 || wrapping-sub-i64 end q < sl then Err "DELTA_BYTE_ARRAY value outside the page"
+        else if not (data-fits acc pl) || not (data-fits acc (wrapping-add-i64 pl sl)) then Err "byte arrays pass 2147483647 bytes"
         else
           let start = nd acc in
           let a1 = push-value acc acc.adata prev pl j in

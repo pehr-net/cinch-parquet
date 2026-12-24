@@ -361,7 +361,8 @@ dbp-header src pos end =
 
 -- | A DELTA_BINARY_PACKED run from `pos` into slots from `at` of `w` bytes
 -- (4 wraps each value to 32 bits), at most `cap` of them: (values written,
--- position after the last miniblock read, -1 on error). The header gives
+-- position after the last miniblock read, -1 on error or when the run holds
+-- more than `cap`, so what follows it is not found). The header gives
 -- the block size, miniblocks per block, the total count and the first value;
 -- each block, a minimum delta and a bit width per miniblock. A miniblock
 -- with no values left in it is not stored.
@@ -388,7 +389,7 @@ dbp-decode src pos end dst at w cap =
       let _ = set-le64 st 8 1 in
       let _ = set-le64 st 16 p in
       let _ = dbp-blocks src end dst at w total per minis st (nat-of total) in
-      if ne-i64 (le64-at st 24) 0 then (le64-at st 8, -1) else (le64-at st 8, le64-at st 16)
+      if ne-i64 (le64-at st 24) 0 || cap < total0 then (le64-at st 8, -1) else (le64-at st 8, le64-at st 16)
 
 div-or-zero: I64 -> I64 -> I64
 div-or-zero a b = case checked-div-i64 a b of
