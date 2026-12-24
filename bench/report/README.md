@@ -2,9 +2,48 @@
 
 # cinch-parquet: bench report
 
-**Preliminary.** 1 of these 1 records have not been reviewed for integrity: their figures are the wall-clock time of one call on a shared VM, each record's clock and load given with it.
+**Preliminary.** 2 of these 2 records have not been reviewed for integrity: their figures are the wall-clock time of one call on a shared VM, each record's clock and load given with it.
 
 Every bench record in [bench/results/](../results/), newest first, rendered by portbench render.py (its README says what a record holds and how these figures are computed). A figure is quoted with its machine and compiler, and between implementations only within one run.
+
+## cinch-parquet against parquet-rs: from 3.0x slower (read:none) to 371x slower (pages:gzip) (time per call, lower is faster): read a Parquet file of 1,000,000 rows and six column types, per compression codec · parquet/compare/2026-12-23T1939-chatg · Preliminary: not reviewed for integrity
+
+**Preliminary.** These figures are the wall-clock time of one call on a shared VM (chatg, load 2.6, 2.6, 2.4 at the start of the run; clock: the Cinch runtime's monotonic clock (cinch_clock_monotonic_ns) around one call), and have not been reviewed for integrity.
+
+Reference: `parquet/compare/2026-12-23T1939-chatg`.
+
+- Machine: chatg, 12 cores (Intel(R) Core(TM) Ultra X7 358H, microcode 0x11a), a KVM guest on girdwood, kernel 7.0.0-56-generic, load 2.6, 2.6, 2.4 at the start
+- Compiler: Cinch Stage 3 at upstream `e5cec2255` (2026-12-22), with 13 patches of ours (0001 to 0004, 0006 to 0009, 0011 to 0013, 0015, 0036); `--opt 2`, LTO thin
+- Implementations:
+  - cinch-parquet (Cinch): cinch-parquet at `141838243`
+  - parquet-rs (Rust crate): parquet 60.2.0, cinch-bindings' crates route, competitors/' read and pages
+  - pyarrow (Python package): pyarrow 23.0.1, cinch-bindings' pypi route, CPython embedded; ParquetFile.read, use_threads=False
+- Upstream: parquet-format apache-parquet-format-2.14.0 `04d56f291`, parquet-testing `dd09f3582`
+- Rounds: 20 measured after 1 warm-up, the implementations interleaved within each; clock: the Cinch runtime's monotonic clock (cinch_clock_monotonic_ns) around one call
+- Run: steal 0.01% of the machine's CPU time; other work kept 0.52 CPUs busy on average
+- Notes: One table of 1,000,000 rows in row groups of 131,072 (bench/make.py: int64, nullable int32, double, string, dictionary string, list<int32>), written by pyarrow once per codec. read:CODEC reads the file from memory into Arrow, one batch per row group; the answer adds each column's length less its nulls. pages:CODEC decompresses every page and decodes nothing; the answer is the bytes they make. pyarrow has no page-level API.
+- Record: [2026-12-23T1939-chatg.json](../results/2026-12-23T1939-chatg.json)
+
+![cinch-parquet against parquet-rs: from 3.0x slower (read:none) to 371x slower (pages:gzip) (time per call, lower is faster): read a Parquet file of 1,000,000 rows and six column types, per compression codec · parquet/compare/2026-12-23T1939-chatg · Preliminary: not reviewed for integrity](./2026-12-23T1939-chatg.svg)
+
+Each round is a faint dot and each median a large one with its 95% interval; the axis is logarithmic.
+
+**read a Parquet file of 1,000,000 rows and six column types, per compression codec, `parquet/compare/2026-12-23T1939-chatg`: time per call in milliseconds, and Cinch's time over each other's.** Cinch is faster than parquet-rs in 0 of 10 cases and slower in 10; faster than pyarrow in 0 of 5 cases and slower in 5. A time is the median of the rounds; a ratio is the median of the rounds paired, and below 1 Cinch is faster.
+
+| case: what it times | cinch-parquet, ms per call | parquet-rs, ms per call | Cinch / parquet-rs, time ratio, below 1 = Cinch faster | pyarrow, ms per call | Cinch / pyarrow, time ratio, below 1 = Cinch faster |
+|---|---|---|---|---|---|
+| read the uncompressed file into Arrow (read:none) | 133 | 44.3 | 3.01 | 59.3 | 2.25 |
+| decompress every page of the uncompressed file, decoding nothing (pages:none) | 3.05 | 0.209 | 14.7 |  |  |
+| read the snappy-compressed file into Arrow (read:snappy) | 236 | 56.4 | 4.26 | 75.1 | 3.15 |
+| decompress every page of the snappy-compressed file, decoding nothing (pages:snappy) | 107 | 12.7 | 8.41 |  |  |
+| read the zstd-compressed file into Arrow (read:zstd) | 269 | 65.9 | 4.14 | 80.8 | 3.33 |
+| decompress every page of the zstd-compressed file, decoding nothing (pages:zstd) | 138 | 22.2 | 6.25 |  |  |
+| read the gzip-compressed file into Arrow (read:gzip) | 34224 | 136 | 254 | 179 | 192 |
+| decompress every page of the gzip-compressed file, decoding nothing (pages:gzip) | 34008 | 91.9 | 371 |  |  |
+| read the lz4-compressed file into Arrow (read:lz4) | 252 | 52.9 | 4.84 | 68.3 | 3.68 |
+| decompress every page of the lz4-compressed file, decoding nothing (pages:lz4) | 120 | 10.1 | 12.0 |  |  |
+
+Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
 
 ## cinch-parquet against parquet-rs: from 4.5x slower (read:none) to 374x slower (pages:gzip) (time per call, lower is faster): read a Parquet file of 1,000,000 rows and six column types, per compression codec · parquet/compare/2026-12-23T1404-chatg · Preliminary: not reviewed for integrity
 
