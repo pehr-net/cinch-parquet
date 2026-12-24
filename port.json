@@ -27,7 +27,8 @@
   },
   "cinch-bindings": {
    "ship": [
-    "project"
+    "project",
+    "LICENSE"
    ]
   }
  },
