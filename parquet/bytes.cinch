@@ -10,11 +10,26 @@
 import data/bytes as bytes
 import data/nat as nat
 
-export nat-of, u8-at, le16-at, le32-at, le64-at, set-u8, set-le32, set-le64, copy-into, copy-short, slice, grow
+export nat-of, u8-at, le16-at, le32-at, le64-at, set-u8, set-le32, set-le64, copy-into, copy-short, slice, grow, times-within, past
 
 -- | `x` as a `Nat`; a negative `x` is 0.
 nat-of: I64 -> Nat
 nat-of x = if 0 <= x then nat/from-i64 x else 0
+
+-- | `a * b` when both are 0 or more and the product is at most `most`; else -1. For a count and
+-- a width taken from the file: the product is made in `Nat`, so it cannot wrap, and `to-i64`
+-- is given the evidence that it fits.
+times-within: I64 -> I64 -> I64 -> I64
+times-within a b most =
+  if 0 <= a && 0 <= b && 0 <= most then
+      let x = nat/from-i64 a * nat/from-i64 b in
+      if x <= nat/from-i64 most && x <= 9223372036854775807 then nat/to-i64 x else -1
+    else -1
+
+-- | The position `size` past `p`. For a `size` checked against the room left before a limit it
+-- lies between `p` and that limit (proofs/pages-check.cinch, `past-stays`).
+past: I64 -> I64 -> I64
+past p size = wrapping-add-i64 p size
 
 u8-at: Bytes -> I64 -> I64
 u8-at b i = if 0 <= i && i < bytes/len-i64 b then u8-to-i64 (bytes/get-u8-at b i) else 0

@@ -1,0 +1,9 @@
+-- | False bounds: parquet/thrift's `byte` with its limit one byte too loose, so the byte just
+-- past the metadata may be read.
+import data/bytes as bytes
+
+byte-at: Bytes -> I64 -> I64
+byte-at b p = if 0 <= p && p <= bytes/len-i64 b then u8-to-i64 (bytes/get-u8-at b p) else 0
+
+main: [IO] Int
+main = if eq-i64 (byte-at (bytes/new 4) 1) 0 then 0 else 1

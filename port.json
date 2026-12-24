@@ -11,6 +11,7 @@
   "profile.cinch",
   "parquet",
   "proofs",
+  "tests",
   "conformance",
   "bench",
   "competitors/Cargo.toml",
@@ -92,6 +93,32 @@
   }
  },
  "proofs": {
+  "parser/bounds": {
+   "claim": "every byte the metadata parser reads or copies is in bounds, for any footer and any page header: each access in parquet/thrift, parquet/meta and parquet/bytes carries its bound as a data/bytes precondition, discharged by the check at its site",
+   "check": "proofs/metadata-check.cinch",
+   "proved": ["parquet/thrift.cinch", "parquet/meta.cinch", "parquet/bytes.cinch"],
+   "false": "proofs/false/metadata-bounds"
+  },
+  "parser/no-fault": {
+   "claim": "no footer and no page header reaches a trap in the metadata parser: every conversion to Nat carries its 0 <= x evidence, every Nat subtraction its own, nothing divides, and every shift is a total wrapping form; running out of memory or stack is outside the claim",
+   "check": "proofs/metadata-check.cinch",
+   "proved": ["parquet/thrift.cinch", "parquet/meta.cinch", "parquet/bytes.cinch"],
+   "false": "proofs/false/metadata-no-fault"
+  },
+  "kernel/bounds": {
+   "claim": "every byte the page decoders read or write is in bounds, whatever counts, widths and offsets the page carries: each access in parquet/rle, parquet/alp, parquet/codec, parquet/column and parquet/bytes carries its bound as a data/bytes precondition, discharged by the check at its site; parquet/assemble, which builds the Arrow arrays, is outside the claim",
+   "check": "proofs/pages-check.cinch",
+   "proved": ["parquet/rle.cinch", "parquet/alp.cinch", "parquet/codec.cinch", "parquet/column.cinch", "parquet/bytes.cinch"],
+   "false": "proofs/false/pages-bounds"
+  },
+  "kernel/no-overflow": {
+   "claim": "in the run-length, bit-packed and DELTA_BINARY_PACKED decoders, no count or width read from the page overflows on its way to a size or a position: a count times a width is made in Nat and converted under evidence that it fits (times-within), a size compared with the room left moves a position forward and never past its limit (past-advances, past-stays), and a run gives between 0 values and what is left (run-take-positive, run-take-fits)",
+   "status": "partial",
+   "tested": "that the decoders make those comparisons before each use (tests/malformed.cinch, a page for each overflow found); not proved: the slot positions inside a run, (at + done + j) * width, which stay in range because parquet/column sizes the output first, and whose stores are bounds-checked either way",
+   "check": "proofs/pages-check.cinch",
+   "proved": ["parquet/bytes.cinch", "parquet/rle.cinch"],
+   "false": "proofs/false/runs-no-overflow"
+  },
   "kernel/matches-reference": {
    "claim": "parquet/alp's integer step inverts the specification's encoder (AlpEncoding.md, PackedValues): for every 32-bit integer (FLOAT) and every 64-bit integer (DOUBLE), adding the frame to the stored difference gives the integer back, whatever the frame; and packed values take the least whole number of bytes that holds them",
    "status": "partial",

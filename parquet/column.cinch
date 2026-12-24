@@ -29,7 +29,7 @@ import data/bytes as bytes
 import data/list (count)
 import data/string as string
 import parquet/alp (alp-decode)
-import parquet/bytes (copy-into, grow, le32-at, le64-at, nat-of, set-le32, set-le64, slice, u8-at)
+import parquet/bytes (copy-into, grow, le32-at, le64-at, nat-of, set-le32, set-le64, slice, times-within, u8-at)
 import parquet/codec (codec-name, decompress)
 import parquet/meta (ColMeta, page-header, PageHeader)
 import parquet/rle (dbp-decode, rle-decode, unpack-bits)
@@ -253,7 +253,7 @@ values acc ptype w enc body p end count dict =
           if fixed-from t w acc.avals at 0 (nat-of count) then advance acc count
             else Err "DELTA_BYTE_ARRAY value of the wrong length for its fixed width"
     else if eq-i64 enc 9 && 0 < w && ne-i64 ptype 0 then
-      if wrapping-sub-i64 end p < wrapping-mul-i64 count w then Err "BYTE_STREAM_SPLIT values outside the page"
+      if times-within count w (wrapping-sub-i64 end p) < 0 then Err "BYTE_STREAM_SPLIT values outside the page"
         else
           let _ = unsplit body p count acc.avals (wrapping-mul-i64 at w) w 0 (nat-of count) in
           advance acc count
@@ -279,13 +279,13 @@ plain: Acc -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Result String Acc
 plain acc ptype w body p end count =
   let at = nvals acc in
   if eq-i64 ptype 0 then
-      if wrapping-sub-i64 end p < wrapping-shr-i64 (wrapping-add-i64 count 7) 3 then Err "PLAIN booleans outside the page"
+      if wrapping-sub-i64 end p < wrapping-add-i64 (wrapping-shr-i64 count 3) (if eq-i64 (bit-and-i64 count 7) 0 then 0 else 1) then Err "PLAIN booleans outside the page"
         else
           let _ = unpack-bits body p 1 acc.avals at 1 count in
           advance acc count
     else if 0 < w then
-      let size = wrapping-mul-i64 count w in
-      if wrapping-sub-i64 end p < size then Err "PLAIN values outside the page"
+      let size = times-within count w (wrapping-sub-i64 end p) in
+      if size < 0 then Err "PLAIN values outside the page"
         else if copy-into acc.avals (wrapping-mul-i64 at w) body p size then advance acc count
         else Err "PLAIN values exceed the column chunk"
     else plain-strings acc body p end 0 count (nat-of count)

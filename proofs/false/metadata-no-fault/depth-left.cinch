@@ -1,0 +1,7 @@
+-- | False no-fault: parquet/thrift's `read-val` stepping into a nested value without asking
+-- whether a level is left, so the depth's subtraction can go below zero.
+depth: Nat -> I64 -> Nat
+depth d t = if eq-i64 t 12 then d - 1 else d
+
+main: [IO] Int
+main = if depth 2 12 == 1 then 0 else 1

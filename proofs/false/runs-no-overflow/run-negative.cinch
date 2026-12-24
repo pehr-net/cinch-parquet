@@ -1,0 +1,9 @@
+-- | False no-overflow: proofs/pages-check's `run-take-positive` for a run of any length, the
+-- negative ones a ten-byte varint can carry included. The prover must refuse it.
+import parquet/rle (run-take)
+
+proof run-take-positive: (groups: I64) -> (left: I64) -> (room: le-i64 0 left == True) -> le-i64 0 (run-take groups left) == True
+run-take-positive groups left room = by bv_decide
+
+main: [IO] Int
+main = 0
