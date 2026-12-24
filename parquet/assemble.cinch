@@ -64,14 +64,19 @@ kids-leaves d ns acc = case ns of
 -- repetition is at most `r` and its definition at least `e`; with no repetition and `e` 0,
 -- every entry is a slot, the common case of a flat column, which each pass takes apart.
 
+-- | Byte `i` of `b`, 0 outside it: parquet/bytes' `u8-at`, kept in this module so the
+-- per-value level reads below compile inline rather than as a call into another module.
+level-at: Bytes -> I64 -> I64
+level-at b i = if 0 <= i && i < bytes-len-i64 b then u8-to-i64 (bytes-get-u8-at b i) else 0
+
 def-at: Leaf -> I64 -> I64
-def-at l i = if eq-i64 l.maxdef 0 then 0 else u8-at l.defs i
+def-at l i = if eq-i64 l.maxdef 0 then 0 else level-at l.defs i
 
 lv-def: Bytes -> I64 -> I64 -> I64
-lv-def defs md i = if eq-i64 md 0 then 0 else u8-at defs i
+lv-def defs md i = if eq-i64 md 0 then 0 else level-at defs i
 
 lv-slot: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> Bool
-lv-slot defs reps mr e r i = (eq-i64 mr 0 || u8-at reps i <= r) && (e <= 0 || e <= u8-at defs i)
+lv-slot defs reps mr e r i = (eq-i64 mr 0 || level-at reps i <= r) && (e <= 0 || e <= level-at defs i)
 
 -- | Every entry is a slot of `(e, r)`.
 all-slots: Leaf -> I64 -> Bool
@@ -117,7 +122,7 @@ valid-flat defs md nd bits i valid k =
     else if nd <= lv-def defs md i then
       -- inline store, friction 43: back to the helper once patched
       let bit-at = wrapping-shr-i64 i 3 in
-      let bit-v = bit-or-i64 (u8-at bits bit-at) (wrapping-shl-i64 1 (wrapping-i64-to-u32 (bit-and-i64 i 7))) in
+      let bit-v = bit-or-i64 (level-at bits bit-at) (wrapping-shl-i64 1 (wrapping-i64-to-u32 (bit-and-i64 i 7))) in
       let _ = if 0 <= bit-at && bit-at < bytes-len-i64 bits then bytes-set-u8-at bits bit-at (wrapping-i64-to-u8 bit-v) else () in
       valid-flat defs md nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 valid 1) (k - 1)
     else valid-flat defs md nd bits (wrapping-add-i64 i 1) valid (k - 1)
@@ -129,7 +134,7 @@ valid-bits defs reps md mr e r nd bits i s valid k =
       if nd <= lv-def defs md i then
           -- inline store, friction 43: back to the helper once patched
           let bit-at = wrapping-shr-i64 s 3 in
-          let bit-v = bit-or-i64 (u8-at bits bit-at) (wrapping-shl-i64 1 (wrapping-i64-to-u32 (bit-and-i64 s 7))) in
+          let bit-v = bit-or-i64 (level-at bits bit-at) (wrapping-shl-i64 1 (wrapping-i64-to-u32 (bit-and-i64 s 7))) in
           let _ = if 0 <= bit-at && bit-at < bytes-len-i64 bits then bytes-set-u8-at bits bit-at (wrapping-i64-to-u8 bit-v) else () in
           valid-bits defs reps md mr e r nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) (wrapping-add-i64 valid 1) (k - 1)
         else valid-bits defs reps md mr e r nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) valid (k - 1)
