@@ -28,7 +28,7 @@ import data/bytes as data-bytes
 import data/list (elem)
 import data/nat as nat
 import data/string as string
-import parquet/bytes (copy-into, le32-at, le64-at, set-le32, set-le64, set-u8, u8-at)
+import parquet/bytes (copy-into, le32-at, le64-at, set-le32, set-le64, set-u8, times-within, u8-at)
 import parquet/column (Leaf)
 import parquet/meta (Element)
 import parquet/schema (first-leaf, is-list-group, is-map-group, list-element, node-type, only-kid, SCons, SEnd, SNode, SNodes)
@@ -278,10 +278,17 @@ conv-of l kind = case kind of
   TTimestamp _ _ -> if eq-i64 l.ptype 3 then Conv { mode = 1, ow = 8 } else Conv { mode = 0, ow = 8 }
   _ -> Conv { mode = 0, ow = if 0 < fixed-bytes kind then fixed-bytes kind else l.width }
 
+-- | The bytes a slot of `kind` takes, 0 for a boolean or a byte array.
+slot-bytes: Leaf -> ArrowType -> I64
+slot-bytes l kind =
+  let c = conv-of l kind in
+  c.ow
+
 leaf-array: Leaf -> Element -> ArrowType -> I64 -> I64 -> I64 -> (Bytes, I64) -> Result String ArrowArray
 leaf-array l el kind e r count valid =
   if is-null-type kind then Ok (ArrowArray { kind = TNull, len = count, nulls = count, validity = empty (), offsets = empty (),
                                               values = empty (), sizes = empty (), variadic = Nil, children = ArraysEnd, dict = NoDict })
+    else if times-within count (slot-bytes l kind) l.limit < 0 then Err "column's values pass the limit"
     else if not (int-fits kind l.width) then Err "integer type wider than its column"
     else if eq-i64 l.width 0 then
       case kind of

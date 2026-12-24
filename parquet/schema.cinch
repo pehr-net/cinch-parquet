@@ -39,11 +39,17 @@ snodes-list xs = case xs of
 
 -- Building the tree ---------------------------------------------------------
 
--- | A node and what follows it: `k` bounds the elements still to read.
+-- | How deep groups may nest: past this Arrow has no type for them (`type-depth`), and the
+-- reader refuses the file before it recurses further.
+tree-depth: Nat
+tree-depth = 64
+
+-- | A node and what follows it: `k` bounds the elements still to read, `deep`
+-- the levels of nesting left.
 -- `d`, `r` are the parent's levels; `next` the next leaf's column index.
-parse-node: Nat -> List Element -> I64 -> I64 -> I64 -> Option (SNode, List Element, I64)
-parse-node k els d r next =
-  if k == 0 then None
+parse-node: Nat -> Nat -> List Element -> I64 -> I64 -> I64 -> Option (SNode, List Element, I64)
+parse-node deep k els d r next =
+  if k == 0 || deep == 0 then None
     else case els of
       Nil -> None
       Cons e rest ->
@@ -51,18 +57,18 @@ parse-node k els d r next =
         let r2 = if eq-i64 e.rep 2 then wrapping-add-i64 r 1 else r in
         if eq-i64 e.nkids 0 && 0 <= e.ptype then
             Some (SNode { el = e, sdef = d2, srep = r2, leaf = next, kids = SEnd }, rest, wrapping-add-i64 next 1)
-          else case parse-kids (k - 1) (nat-of e.nkids) rest d2 r2 next SEnd of
+          else case parse-kids (deep - 1) (k - 1) (nat-of e.nkids) rest d2 r2 next SEnd of
             None -> None
             Some (kids, after, next2) -> Some (SNode { el = e, sdef = d2, srep = r2, leaf = -1, kids = kids }, after, next2)
 
 -- | `n` children, gathered in reverse in `acc`.
-parse-kids: Nat -> Nat -> List Element -> I64 -> I64 -> I64 -> SNodes -> Option (SNodes, List Element, I64)
-parse-kids k n els d r next acc =
+parse-kids: Nat -> Nat -> Nat -> List Element -> I64 -> I64 -> I64 -> SNodes -> Option (SNodes, List Element, I64)
+parse-kids deep k n els d r next acc =
   if n == 0 then Some (rev-nodes acc SEnd, els, next)
     else if k == 0 then None
-    else case parse-node k els d r next of
+    else case parse-node deep k els d r next of
       None -> None
-      Some (node, rest, next2) -> parse-kids (k - 1) (n - 1) rest d r next2 (SCons node acc)
+      Some (node, rest, next2) -> parse-kids deep (k - 1) (n - 1) rest d r next2 (SCons node acc)
 
 rev-nodes: SNodes -> SNodes -> SNodes
 rev-nodes xs acc = case xs of
@@ -73,14 +79,14 @@ rev-nodes xs acc = case xs of
 schema-tree: List Element -> Option SNode
 schema-tree els = case els of
   Nil -> None
-  Cons root rest -> case parse-kids (nat-of (wrapping-mul-i64 2 (count rest))) (nat-of root.nkids) rest 0 0 0 SEnd of
+  Cons root rest -> case parse-kids tree-depth (nat-of (wrapping-mul-i64 2 (count rest 0))) (nat-of root.nkids) rest 0 0 0 SEnd of
     Some (kids, Nil, _) -> Some (SNode { el = root, sdef = 0, srep = 0, leaf = -1, kids = kids })
     _ -> None
 
-count: forall a. List a -> I64
-count xs = case xs of
-  Nil -> 0
-  Cons _ rest -> wrapping-add-i64 1 (count rest)
+count: forall a. List a -> I64 -> I64
+count xs acc = case xs of
+  Nil -> acc
+  Cons _ rest -> count rest (wrapping-add-i64 acc 1)
 
 leaf-count: SNode -> I64
 leaf-count n = if 0 <= n.leaf then 1 else leaves-in n.kids 0

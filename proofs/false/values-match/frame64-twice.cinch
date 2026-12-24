@@ -1,4 +1,4 @@
--- | A false version of proofs/alp-check's frame64-inverts: the delta is taken from the wrong side. The prover must refuse it.
+-- | A false version of proofs/values-check's frame64-inverts: the delta is taken from the wrong side. The prover must refuse it.
 
 import parquet/alp (add-frame64)
 

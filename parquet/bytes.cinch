@@ -10,7 +10,7 @@
 import data/bytes as bytes
 import data/nat as nat
 
-export nat-of, u8-at, le16-at, le32-at, le64-at, set-u8, set-le32, set-le64, copy-into, copy-short, slice, grow, times-within, past
+export nat-of, u8-at, le16-at, le32-at, le64-at, set-u8, set-le32, set-le64, copy-into, copy-short, slice, alloc-size, fresh, grow, times-within, past
 
 -- | `x` as a `Nat`; a negative `x` is 0.
 nat-of: I64 -> Nat
@@ -104,20 +104,39 @@ copy-short dst di src si n =
       True
     else copy-into dst di src si n
 
--- | A copy of `len` bytes of `b` from `start`; empty when they fall outside it.
+-- | A copy of `len` bytes of `b` from `start`; empty when they fall outside it, which is
+-- checked before anything is allocated.
 slice: Bytes -> I64 -> I64 -> Bytes
 slice b start len =
-  let out = bytes/new (nat-of len) in
-  if copy-into out 0 b start len then out else bytes/new 0
+  if start < 0 || len < 0 || wrapping-sub-i64 (bytes/len-i64 b) start < len then bytes/new 0
+    else
+      let out = bytes/new (nat-of len) in
+      if copy-into out 0 b start len then out else bytes/new 0
 
--- | `b`, or a copy of its first `used` bytes in new bytes of at least `need`,
--- doubling, when `b` is shorter than `need`.
-grow: Bytes -> I64 -> I64 -> Bytes
-grow b used need =
+-- Every buffer whose size comes from a number in the file is made by `fresh`, whose size is
+-- within the caller's limit by `alloc-size`'s type.
+
+-- | `size` where it is 0 or more and at most `most`; else 0.
+alloc-size: (0 <= most) => (size: I64) -> (most: I64) -> { n: I64 | 0 <= n && n <= most }
+alloc-size size most = if 0 <= size && size <= most then size else 0
+
+-- | New bytes of `size`, all 0; empty when `size` is negative or above `most`, which a caller
+-- that stores into them has checked.
+fresh: I64 -> I64 -> Bytes
+fresh size most =
+  if 0 <= most then
+      let n = alloc-size size most in
+      bytes/new (nat/from-i64 n)
+    else bytes/new 0
+
+-- | `b`, or a copy of its first `used` bytes in new bytes of at least `need`, doubling up to
+-- `most`, when `b` is shorter than `need`. The new bytes are empty when `need` is above `most`.
+grow: Bytes -> I64 -> I64 -> I64 -> Bytes
+grow b used need most =
   if need <= bytes/len-i64 b then b
     else
       let twice = wrapping-mul-i64 2 (bytes/len-i64 b) in
-      let cap = if need < twice then twice else need in
-      let out = bytes/new (nat-of cap) in
+      let room = if most < twice then most else twice in
+      let out = fresh (if need < room then room else need) most in
       let _ = copy-into out 0 b 0 used in
       out

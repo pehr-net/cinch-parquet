@@ -23,8 +23,13 @@ import subprocess
 import sys
 
 SECONDS, BYTES, AT_ONCE = 8, 3 << 30, 2
+# pqread reads the crafted files under the least of these its program starts in, so a buffer made
+# for a claimed count, two gigabytes in the cases below, stops it.
+TIGHT = [256 << 20, 512 << 20, 1 << 30, 3 << 30]
+MANY = 250_000_000   # a claim of values: at eight bytes each, just under the reader's limit
 M64 = (1 << 64) - 1
 INT32, INT64, DOUBLE, BYTES_, FIXED = 1, 2, 5, 6, 7
+SNAPPY = 1
 PLAIN, DELTA, DELTA_LENGTH, DICTIONARY, SPLIT = 0, 5, 6, 8, 9
 REQUIRED, OPTIONAL = 0, 1
 
@@ -80,6 +85,8 @@ def page(body, n, enc, **over):
     """A data page v1 of `n` levels; `nvals` states another count."""
     head = {1: I32(0), 2: I32(len(body)), 3: I32(len(body)),
             5: {1: I32(over.get('nvals', n)), 2: I32(enc), 3: I32(3), 4: I32(3)}}
+    if 'usize' in over:
+        head[2] = I32(over['usize'])
     return thrift(head) + body
 
 
@@ -100,22 +107,23 @@ def column(name, ptype, pages, n, rep=REQUIRED, dict_page=b'', path=None, **elem
         el[2] = I32(element['width'])
     if 'logical' in element:
         el[10] = element['logical']
-    return {'element': el, 'dict': dict_page, 'pages': pages, 'n': n, 'ptype': ptype, 'path': path or [name]}
+    return {'element': el, 'dict': dict_page, 'pages': pages, 'n': n, 'ptype': ptype, 'path': path or [name],
+            'codec': element.get('codec', 0)}
 
 
-def parquet(columns, rows, group=None):
-    """The file: `columns` under the root, or under one optional group named `group`."""
+def parquet(columns, rows, group=None, schema=None):
+    """The file: `columns` under the root, or under one optional group named `group`, or `schema`."""
     out, chunks = b'PAR1', []
     for c in columns:
         at, size = len(out), len(c['dict']) + len(c['pages'])
-        meta = {1: I32(c['ptype']), 2: [I32(0)], 3: c['path'], 4: I32(0), 5: c['n'], 6: size, 7: size,
+        meta = {1: I32(c['ptype']), 2: [I32(0)], 3: c['path'], 4: I32(c['codec']), 5: c['n'], 6: size, 7: size,
                 9: at + len(c['dict'])}
         if c['dict']:
             meta[11] = at
         chunks.append({2: at, 3: meta})
         out += c['dict'] + c['pages']
     leaves = [c['element'] for c in columns]
-    schema = [{4: 'schema', 5: I32(len(leaves))}, *leaves]
+    schema = schema or [{4: 'schema', 5: I32(len(leaves))}, *leaves]
     if group:
         schema = [{4: 'schema', 5: I32(1)}, {3: I32(OPTIONAL), 4: group, 5: I32(len(leaves))}, *leaves]
     foot = thrift({1: I32(1), 2: schema, 3: rows, 4: [{1: chunks, 2: len(out) - 4, 3: rows}]})
@@ -185,6 +193,40 @@ def strings(copies):
     return parquet([column('x', BYTES_, page(body, copies, DICTIONARY), copies, dict_page=dictionary(entry, 1))], copies)
 
 
+def claimed_values(n):
+    """INT64 by a dictionary: the page states `n` values and holds a run of eight."""
+    return parquet([column('x', INT64, page(b'\1' + varint(8 << 1) + b'\0', n, DICTIONARY), n,
+                           dict_page=dictionary(le([7], 8), 1))], n)
+
+
+def claimed_levels(n):
+    """An optional INT32, all null: the page states `n` levels and holds a run of eight."""
+    return parquet([column('x', INT32, page(levels(varint(8 << 1) + b'\0'), n, PLAIN), n, rep=OPTIONAL)], n)
+
+
+def claimed_size(usize):
+    """Eight bytes by Snappy, the page header stating `usize`."""
+    body = b'\x08\x1c' + le([7], 8)
+    return parquet([column('x', INT64, page(body, 1, PLAIN, usize=usize), 1, codec=SNAPPY)], 1)
+
+
+def wide_nulls(width, n):
+    return parquet([column('x', FIXED, page(levels(varint(n << 1) + b'\0'), n, PLAIN), n, rep=OPTIONAL, width=width)], n)
+
+
+def nested_schema(depth):
+    """One INT32 under `depth` groups."""
+    groups = [{3: I32(REQUIRED), 4: 'g', 5: I32(1)}] * depth
+    c = column('x', INT32, page(le([1], 4), 1, PLAIN), 1, path=['g'] * depth + ['x'])
+    return parquet([c], 1, schema=[{4: 'schema', 5: I32(1)}, *groups, c['element']])
+
+
+def long_schema(extra):
+    """One INT32, and `extra` elements after the tree is whole."""
+    c = column('x', INT32, page(le([1], 4), 1, PLAIN), 1)
+    return parquet([c], 1, schema=[{4: 'schema', 5: I32(1)}, c['element'], *[{1: I32(INT32), 4: 'y'}] * extra])
+
+
 BLOCK = varint(128) + varint(4)   # 128 deltas a block, in four miniblocks
 WIDE = 1 << 62
 
@@ -199,11 +241,11 @@ CASES = [
     ('delta-miniblock-size', 'a miniblock of 2^62 values of 4 bits, 2^64 bits', 'DELTA_BINARY_PACKED values do not decode',
      delta(varint(128) + varint(1) + varint(8) + zigzag(7) + zigzag(0) + b'\4' + bytes(64), 8),
      delta(varint(WIDE) + varint(1) + varint(8) + zigzag(7) + zigzag(0) + b'\4', 8)),
-    ('plain-fixed-size', '4 values of 2^62 bytes, 2^64 bytes', "column chunk's values are too large",
+    ('plain-fixed-size', '4 values of 2^62 bytes, 2^64 bytes', 'column chunk passes the limit',
      fixed(2, b'aabbccdd', 4, PLAIN), fixed(WIDE, b'', 4, PLAIN)),
-    ('split-fixed-size', '4 values of 2^62 bytes, 2^64 bytes', "column chunk's values are too large",
+    ('split-fixed-size', '4 values of 2^62 bytes, 2^64 bytes', 'column chunk passes the limit',
      fixed(2, b'abcdabcd', 4, SPLIT), fixed(WIDE, b'', 4, SPLIT)),
-    ('plain-count', '2^61 doubles, 2^64 bytes', 'column chunk holds more than', doubles(1), doubles(1 << 61)),
+    ('plain-count', '2^61 doubles, 2^64 bytes', 'column chunk passes the limit', doubles(1), doubles(1 << 61)),
     ('fixed-width-zero', 'values of 0 bytes', 'FIXED_LEN_BYTE_ARRAY width below 1',
      fixed(4, le([1, 2], 4), 2, PLAIN), fixed(0, le([1], 4) + b'a' + le([1], 4) + b'b', 2, PLAIN)),
     ('v2-level-lengths', 'two level lengths of 2^63 - 1, which add to -2', 'page v2 level lengths exceed the page',
@@ -216,21 +258,28 @@ CASES = [
     ('sibling-count', "a struct's second column of 2 values beside 3", 'another number of values', siblings(3), siblings(2)),
     ('integer-annotation', 'INT32 annotated as 64 bits wide', 'integer type wider than its column', annotated(32), annotated(64)),
     ('delta-length-count', '40 lengths stated for 3 values', 'DELTA_LENGTH_BYTE_ARRAY lengths do not decode', lengths(3), lengths(40)),
-    ('byte-array-offsets', '4097 strings of 2^20 bytes, past 32-bit offsets', 'byte arrays pass 2147483647 bytes',
+    ('byte-array-offsets', '4097 strings of 2^20 bytes, past 32-bit offsets', 'byte-array data passes the limit',
      strings(1), strings(4097)),
+    ('claimed-values', f'{MANY} values stated, eight held', 'dictionary indices do not decode', claimed_values(8), claimed_values(MANY)),
+    ('claimed-levels', f'{MANY} levels stated, eight held', 'levels do not decode', claimed_levels(8), claimed_levels(MANY)),
+    ('claimed-page-size', 'a page of 10 bytes stated to decompress to 2147483000', 'data page does not decompress',
+     claimed_size(8), claimed_size(2147483000)),
+    ('claimed-deltas', f'{MANY} values stated by a run of one block', 'DELTA_BINARY_PACKED values do not decode',
+     delta(BLOCK + varint(5) + zigzag(0) + zigzag(1) + bytes(4), 5), delta(BLOCK + varint(MANY) + zigzag(0) + zigzag(1) + bytes(4), MANY)),
+    ('wide-nulls', '4096 nulls of 2^20 bytes each, 4 GiB of Arrow values', 'column chunk passes the limit',
+     wide_nulls(4, 4), wide_nulls(1 << 20, 4096)),
+    ('schema-depth', 'groups nested 100000 deep', 'schema is not a tree', nested_schema(2), nested_schema(100_000)),
+    ('schema-length', '300000 elements after the tree', 'schema is not a tree', long_schema(0), long_schema(300_000)),
 ]
-# A valid file, refused for this reader's own limit: the references are not asked to hold it.
-OURS_ONLY = {'byte-array-offsets'}
+# Valid files, refused for this reader's own limit: the references are not asked to hold them.
+OURS_ONLY = {'byte-array-offsets', 'wide-nulls'}
 
 
-def limits():
-    resource.setrlimit(resource.RLIMIT_AS, (BYTES, BYTES))
-
-
-def run(argv):
+def run(argv, room=BYTES):
     """(exit status, first 200 characters of what it said, all of its output)."""
     try:
-        r = subprocess.run(argv, capture_output=True, timeout=SECONDS, check=False, preexec_fn=limits)
+        r = subprocess.run(argv, capture_output=True, timeout=SECONDS, check=False, 
+                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (room, room)))
     except subprocess.TimeoutExpired:
         return None, f'still running after {SECONDS} s', ''
     out = r.stdout.decode('utf-8', 'replace')
@@ -267,6 +316,10 @@ def main():
     observe = '--observe' in sys.argv
     where = report / 'malformed'
     where.mkdir(parents=True, exist_ok=True)
+    first = where / 'first.parquet'
+    first.write_bytes(CASES[0][3])
+    tight = next((room for room in TIGHT if run([pqread, str(first)], room)[0] == 0), TIGHT[-1])
+    first.unlink()
 
     def one(case):
         """The lines of one case, and whether it failed."""
@@ -276,11 +329,11 @@ def main():
         ok_file.write_bytes(good)
         bad_file.write_bytes(crafted)
         ref = lambda who, f: run([sys.executable, '-I', __file__, '--read', who, str(f), pq2ipc])  # noqa: E731
-        code, said, text = run([pqread, str(bad_file)])
+        code, said, text = run([pqread, str(bad_file)], tight)
         if observe:
             rows.append(f'{name}: {changed}\n  pqread {"read it: " if code == 0 else ""}{said}')
         else:
-            twin = run([pqread, str(ok_file)])
+            twin = run([pqread, str(ok_file)], tight)
             twin_ref = ref('pyarrow', ok_file)
             if twin[0] != 0 or twin[2] != twin_ref[2]:
                 faults.append(f'well-formed file: ours {twin[1]!r}, pyarrow {twin_ref[1]!r}')
@@ -300,6 +353,7 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         done = list(pool.map(one, CASES))
     rows, bad = [line for lines, _ in done for line in lines], sum(failed for _, failed in done)
+    rows.append(f'pqread ran in {tight >> 20} MiB')
     if not observe:
         rows.append(f'{len(CASES) - bad} of {len(CASES)} malformed files refused with their reason, their well-formed twins read as pyarrow reads them')
     text = '\n'.join(rows) + '\n'

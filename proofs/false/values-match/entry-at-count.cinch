@@ -1,0 +1,9 @@
+-- | A false version of proofs/values-check's entry32-inside: the index may equal the entry count. The prover must refuse it.
+
+import parquet/column (entry-pos)
+
+proof entry32-inside: (i: I64) -> (n: I64) -> (lo: le-i64 0 i == True) -> (hi: le-i64 i n == True) -> (most: le-i64 n 536870911 == True) -> le-i64 (wrapping-add-i64 (entry-pos i 4) 4) (entry-pos n 4) == True
+entry32-inside i n lo hi most = by bv_decide
+
+main: Unit -> Int
+main _ = 0

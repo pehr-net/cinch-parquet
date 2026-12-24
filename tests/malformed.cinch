@@ -64,7 +64,7 @@ plain-wraps: Bool
 plain-wraps =
   let file = from-list [80, 65, 82, 49, 21, 0, 21, 0, 21, 0, 44, 21, 128, 128, 128, 128, 128, 128, 128, 128, 64, 21, 0, 0, 0] in
   let cm = ColMeta { cptype = 5, codec = 0, nvalues = wrapping-shl-i64 1 61, uncompressed = 0, compressed = 21, data-offset = 4, dict-offset = -1 } in
-  case read-chunk file cm 5 0 0 0 of
+  case read-chunk 2147483647 file cm 5 0 0 0 of
     Err _ -> True
     Ok _ -> False
 

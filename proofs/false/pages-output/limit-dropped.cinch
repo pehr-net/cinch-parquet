@@ -1,0 +1,7 @@
+-- | False bounded output: parquet/bytes' `alloc-size` without its upper test, so a size the file
+-- states is allocated whatever the caller's limit.
+alloc-size: (0 <= most) => (size: I64) -> (most: I64) -> { n: I64 | 0 <= n && n <= most }
+alloc-size size most = if 0 <= size then size else 0
+
+main: [IO] Int
+main = if eq-i64 (alloc-size 3 8) 3 then 0 else 1

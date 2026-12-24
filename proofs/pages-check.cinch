@@ -1,5 +1,5 @@
--- | The check program of the page decoders' claims (port.json, kernel/bounds and
--- kernel/no-overflow). Building it checks parquet/rle, parquet/alp, parquet/codec,
+-- | The check program of the page decoders' claims (port.json, kernel/bounds,
+-- kernel/no-overflow and kernel/bounded-output). Building it checks parquet/rle, parquet/alp, parquet/codec,
 -- parquet/column and parquet/bytes, every byte access against its bound and every result against
 -- the range its type states, discharges the lemmas below, and builds proofs/twins, the true form
 -- of each false program. Run, it decodes one run and exits 0 when the values are right.

@@ -3,7 +3,10 @@
 -- one record batch (`parquet/assemble`), its schema the Arrow fields
 -- pyarrow gives the same file (`parquet/schema`).
 --
--- `read-parquet` takes the file whole, as `Bytes`. A file whose footer is
+-- `read-parquet-limit` takes the most bytes any one buffer may have, since a few bytes of a
+-- Parquet file can hold any number of values; `read-parquet` gives it `default-limit`.
+--
+-- Both take the file whole, as `Bytes`. A file whose footer is
 -- encrypted ("PARE") or that uses what this reader does not decode (LZO or
 -- Brotli pages, BIT_PACKED levels, an encoding for a type it does not
 -- apply to) is an `Err` naming what stopped it, never a table with wrong
@@ -19,7 +22,7 @@ import parquet/column (Leaf, read-chunk)
 import parquet/meta (ColMeta, file-meta, FileMeta, RowGroup)
 import parquet/schema (arrow-field, schema-tree, SCons, SEnd, SNode, SNodes, snodes-list)
 
-export read-parquet, read-leaves, Parsed (..), parse-file
+export read-parquet, read-parquet-limit, default-limit, read-leaves, Parsed (..), parse-file
 
 -- | A file's footer read and its schema rebuilt, ready to read row groups.
 data Parsed = { pmeta: FileMeta, proot: SNode, pleaves: List SNode }
@@ -33,13 +36,13 @@ parse-file file =
         None -> Err "schema is not a tree"
         Some root -> Ok (Parsed { pmeta = m, proot = root, pleaves = leaf-nodes root })
 
--- | Every column chunk of a row group, decoded, in column order.
-read-leaves: Bytes -> List SNode -> List ColMeta -> List Leaf -> Result String (List Leaf)
-read-leaves file nodes chunks acc = case (nodes, chunks) of
+-- | Every column chunk of a row group, decoded, in column order, no buffer past `lim` bytes.
+read-leaves: I64 -> Bytes -> List SNode -> List ColMeta -> List Leaf -> Result String (List Leaf)
+read-leaves lim file nodes chunks acc = case (nodes, chunks) of
   (Nil, Nil) -> Ok (reverse acc)
-  (Cons n ns, Cons cm cs) -> case read-chunk file cm n.el.ptype n.el.type-len n.sdef n.srep of
+  (Cons n ns, Cons cm cs) -> case read-chunk lim file cm n.el.ptype n.el.type-len n.sdef n.srep of
     Err e -> Err (string/concat n.el.ename (string/concat ": " e))
-    Ok l -> read-leaves file ns cs (Cons l acc)
+    Ok l -> read-leaves lim file ns cs (Cons l acc)
   _ -> Err "a row group's column chunks do not match the schema's leaves"
 
 -- | The top-level fields' arrays, each of the row group's `rows`.
@@ -51,18 +54,26 @@ columns leaves ns rows acc = case ns of
     Ok a -> if ne-i64 a.len rows then Err (string/concat n.el.ename ": holds another number of rows than its row group")
       else columns leaves rest rows (Cons a acc)
 
-batches: Bytes -> Parsed -> List RowGroup -> List Batch -> Result String (List Batch)
-batches file p groups acc = case groups of
+batches: I64 -> Bytes -> Parsed -> List RowGroup -> List Batch -> Result String (List Batch)
+batches lim file p groups acc = case groups of
   Nil -> Ok (reverse acc)
-  Cons g rest -> case read-leaves file p.pleaves g.columns Nil of
+  Cons g rest -> case read-leaves lim file p.pleaves g.columns Nil of
     Err e -> Err e
     Ok leaves -> case columns leaves p.proot.kids g.rg-rows Nil of
       Err e -> Err e
-      Ok cols -> batches file p rest (Cons (Batch { rows = g.rg-rows, columns = cols }) acc)
+      Ok cols -> batches lim file p rest (Cons (Batch { rows = g.rg-rows, columns = cols }) acc)
+
+-- | 2 GiB less one, the most a 32-bit Arrow offset reaches.
+default-limit: I64
+default-limit = 2147483647
 
 read-parquet: Bytes -> Result String Table
-read-parquet file = case parse-file file of
+read-parquet file = read-parquet-limit default-limit file
+
+-- | The file as a table, or an error when a buffer would need more than `lim` bytes.
+read-parquet-limit: I64 -> Bytes -> Result String Table
+read-parquet-limit lim file = case parse-file file of
   Err e -> Err e
-  Ok p -> case batches file p p.pmeta.row-groups Nil of
+  Ok p -> case batches lim file p p.pmeta.row-groups Nil of
     Err e -> Err e
     Ok bs -> Ok (Table { schema = map arrow-field (snodes-list p.proot.kids), metadata = Nil, batches = bs })

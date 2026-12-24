@@ -1,4 +1,4 @@
--- | A false version of proofs/alp-check's frame32-inverts: the integers are not limited to 32 bits. The prover must refuse it.
+-- | A false version of proofs/values-check's frame32-inverts: the integers are not limited to 32 bits. The prover must refuse it.
 
 import parquet/alp (add-frame32)
 

@@ -52,7 +52,7 @@ those or read the physical values is not yet settled here; this one reads the ph
 **ALP is also compared bit for bit, and partly proved.** `alp_extended` stores each ALP column
 beside the same values in PLAIN, and `bitcheck` finds all 40 of its FLOAT and DOUBLE column
 chunks equal bit for bit, NaN payloads, infinities, negative zeros and subnormals included.
-`run.py prove` has Stage 3 prove the integer half of the decoder (`proofs/alp-check.cinch`):
+`run.py prove` has Stage 3 prove the integer half of the decoder (`proofs/values-check.cinch`):
 adding a vector's frame to a stored difference gives back the integer the specification's
 encoder started from, for every 32-bit and 64-bit integer and every frame, and packed values
 take the least whole number of bytes that holds them. Three false versions of those statements
@@ -227,7 +227,7 @@ tree's children (a5). Both were rewritten (a helper function; a `Nat` depth thro
 | `pqread.cinch`, `conformance/run.py` | The conformance reader, and the run that compares it with pyarrow |
 | `pqwrite.cinch`, `conformance/write.py` | The writer's probe (read a file, write it back), and the run that has pyarrow read what it wrote |
 | `bitcheck.cinch` | Compares a file's FLOAT and DOUBLE columns with the first of their type, bit for bit (part of the `conformance` step) |
-| `proofs/` | `alp-check.cinch`, the program whose Stage 3 build discharges the ALP claim; `false/`, wrong versions of it that must be refused; `result.json`, the last `prove` run |
+| `proofs/` | `values-check.cinch`, the program whose Stage 3 build discharges the ALP claim; `false/`, wrong versions of it that must be refused; `result.json`, the last `prove` run |
 | `profile.cinch` | Reads a file `K` times and nothing else, for a profiler (the `profile` step) |
 | `compare.cinch`, `bench/` | The bench: `pages` (decompression alone), `routes` (the crate and pyarrow as the routes call them), `make.py` (the files), `compare.py` (medians and the record), `record.py` (private-runner's portbench copy) |
 | `competitors/` | The plain Rust around the `parquet` crate that the routes' bridge builds in, and `pq2ipc`, the crate as conformance's second judge; built on the VM only |

@@ -1,0 +1,9 @@
+-- | A false version of proofs/values-check's zigzag-inverts: the encoder leaves out the sign. The prover must refuse it.
+
+import parquet/rle (zz)
+
+proof zigzag-inverts: (n: I64) -> zz (wrapping-shl-i64 n 1) == n
+zigzag-inverts n = by bv_decide
+
+main: Unit -> Int
+main _ = 0

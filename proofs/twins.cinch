@@ -6,7 +6,7 @@
 import data/bytes as bytes
 import data/nat as nat
 
-export byte-at, copy, nat-of, depth, bits-at, put, put-f32, entry-at, times, run-take
+export byte-at, copy, alloc-size, nat-of, depth, bits-at, put, put-f32, entry-at, times, run-take
 
 -- | metadata-bounds/byte-at-end.
 byte-at: Bytes -> I64 -> I64
@@ -21,6 +21,10 @@ copy dst di src si n =
       let k = nat/from-i64 n in
       if d + k <= bytes/len dst && s + k <= bytes/len src then bytes/copy-range dst src d s k else ()
     else ()
+
+-- | pages-output/limit-dropped.
+alloc-size: (0 <= most) => (size: I64) -> (most: I64) -> { n: I64 | 0 <= n && n <= most }
+alloc-size size most = if 0 <= size && size <= most then size else 0
 
 -- | metadata-no-fault/negative-length.
 nat-of: I64 -> Nat
