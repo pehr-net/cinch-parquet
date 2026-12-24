@@ -1,0 +1,9 @@
+-- | A false version of proofs/alp-check's frame32-inverts: the integers are not limited to 32 bits. The prover must refuse it.
+
+import parquet/alp (add-frame32)
+
+proof frame32-inverts: (i: I64) -> (frame: I64) -> add-frame32 (bit-and-i64 (wrapping-sub-i64 i frame) 4294967295) (bit-and-i64 frame 4294967295) == i
+frame32-inverts i frame = by bv_decide
+
+main: Unit -> Int
+main _ = 0

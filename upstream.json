@@ -16,6 +16,7 @@
     "parquet/assemble.cinch": ["README.md"],
     "parquet/column.cinch": ["src/main/thrift/parquet.thrift", "Encodings.md", "README.md"],
     "parquet/rle.cinch": ["Encodings.md"],
+    "parquet/alp.cinch": ["AlpEncoding.md"],
     "parquet/codec.cinch": ["Compression.md"],
     "parquet/write.cinch": ["src/main/thrift/parquet.thrift", "Encodings.md", "LogicalTypes.md"]
    }

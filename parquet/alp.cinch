@@ -1,0 +1,203 @@
+-- | ALP, Parquet's encoding of FLOAT and DOUBLE as scaled decimal integers: `value` is
+-- `integer * 10^factor * 10^(-exponent)`, and the values no such integer gives back exactly
+-- (exceptions) are stored as they are.
+--
+-- Upstream (upstream.json): apache/parquet-format apache-parquet-format-2.14.0 at 04d56f291,
+-- AlpEncoding.md.
+--
+-- A page is a 7-byte header (mode, integer encoding, log2 of the vector size, value count),
+-- an offset per vector, then the vectors. A vector is its exponent, factor, exception count,
+-- frame of reference and bit width; its integers, less the frame, bit-packed; the positions
+-- of its exceptions; and their values.
+--
+-- Everything the page states is checked before a value is written: the count against the
+-- page's levels, each offset against where the vector before it ended, each vector's sizes
+-- against the bytes left, and each exception's position against the vector. The arithmetic is
+-- the specification's, in the column's own precision: two multiplications, by powers of ten
+-- given as their correctly rounded bits.
+
+-- `data-bytes`, not `bytes`: the selection from parquet/bytes also binds `bytes/`.
+import data/bytes as data-bytes
+import parquet/bytes (copy-into, le16-at, le32-at, le64-at, nat-of, u8-at)
+import parquet/rle (sign32, unpack-bits-wide)
+
+export alp-decode, add-frame32, add-frame64, bit-bytes, pow10-f32, pow10-inv-f32, pow10-f64, pow10-inv-f64, vector-count
+
+-- | The integer a FLOAT vector stored as `delta` over `frame`, in 32-bit wrapping arithmetic.
+add-frame32: I64 -> I64 -> I64
+add-frame32 delta frame = sign32 (wrapping-add-i64 delta frame)
+
+-- | The integer a DOUBLE vector stored as `delta` over `frame`, in 64-bit wrapping arithmetic.
+add-frame64: I64 -> I64 -> I64
+add-frame64 delta frame = wrapping-add-i64 delta frame
+
+-- | The bytes `bits` bits fill.
+bit-bytes: I64 -> I64
+bit-bytes bits = wrapping-shr-i64 (wrapping-add-i64 bits 7) 3
+
+-- | How many vectors of `2^log` values hold `n` values.
+vector-count: I64 -> I64 -> I64
+vector-count n log =
+  let shift = wrapping-i64-to-u32 log in
+  wrapping-shr-i64 (wrapping-add-i64 n (wrapping-sub-i64 (wrapping-shl-i64 1 shift) 1)) shift
+
+-- | The `n` values of the ALP page in [pos, end) into slots from `at` of `w` bytes: 4 for
+-- FLOAT, 8 for DOUBLE.
+alp-decode: Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Result String Unit
+alp-decode src pos end dst at w n =
+  let log = u8-at src (wrapping-add-i64 pos 2) in
+  let base = wrapping-add-i64 pos 7 in
+  if wrapping-sub-i64 end pos < 7 then Err "ALP header outside the page"
+    else if ne-i64 (u8-at src pos) 0 then Err "ALP compression mode not supported"
+    else if ne-i64 (u8-at src (wrapping-add-i64 pos 1)) 0 then Err "ALP integer encoding not supported"
+    else if log < 3 || 15 < log then Err "ALP vector size out of range"
+    else if ne-i64 (le32-at src (wrapping-add-i64 pos 3)) n then Err "ALP value count is not the page's"
+    else
+      let count = vector-count n log in
+      if wrapping-shr-i64 (wrapping-sub-i64 end base) 2 < count then Err "ALP offsets outside the page"
+        else vectors src base end dst at w n log 0 (wrapping-mul-i64 count 4) (nat-of count)
+
+-- | Vector `v` onward, `v`'s bytes starting `off` after the offsets do.
+vectors: Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> Nat -> Result String Unit
+vectors src base end dst at w n log v off k =
+  if k == 0 then Ok ()
+    else
+      let start = wrapping-add-i64 base off in
+      let body = wrapping-add-i64 start (wrapping-add-i64 5 w) in
+      if ne-i64 (le32-at src (wrapping-add-i64 base (wrapping-mul-i64 v 4))) off then Err "ALP vector offset is not where the vector starts"
+        else if end < body then Err "ALP vector header outside the page"
+        else
+          let e = u8-at src start in
+          let f = u8-at src (wrapping-add-i64 start 1) in
+          let nx = le16-at src (wrapping-add-i64 start 2) in
+          let bw = u8-at src (wrapping-sub-i64 body 1) in
+          let done = wrapping-shl-i64 v (wrapping-i64-to-u32 log) in
+          let size = wrapping-shl-i64 1 (wrapping-i64-to-u32 log) in
+          let left = wrapping-sub-i64 n done in
+          let len = if left < size then left else size in
+          let positions = wrapping-add-i64 body (bit-bytes (wrapping-mul-i64 len bw)) in
+          let stored = wrapping-add-i64 positions (wrapping-mul-i64 nx 2) in
+          let next = wrapping-add-i64 stored (wrapping-mul-i64 nx w) in
+          if (if eq-i64 w 4 then 10 else 18) < e || e < f then Err "ALP exponent or factor out of range"
+            else if wrapping-mul-i64 w 8 < bw then Err "ALP bit width out of range"
+            else if end < next then Err "ALP vector outside the page"
+            else
+              let o = wrapping-mul-i64 (wrapping-add-i64 at done) w in
+              let _ = if eq-i64 w 4 then floats src body bw (le32-at src (wrapping-add-i64 start 4)) (pow10-f32 f) (pow10-inv-f32 e) dst o 0 (nat-of len)
+                      else doubles src body bw (le64-at src (wrapping-add-i64 start 4)) (pow10-f64 f) (pow10-inv-f64 e) dst o 0 (nat-of len) in
+              if patch src positions stored dst o w len 0 (nat-of nx) then
+                  vectors src base end dst at w n log (wrapping-add-i64 v 1) (wrapping-sub-i64 next base) (k - 1)
+                else Err "ALP exception outside its vector"
+
+-- The two loops store with the bytes primitives directly, each under its own bound
+-- (parquet/rle's note on Cinch's friction log, item 43).
+
+-- | Values `j` onward of a FLOAT vector, into the bytes of `dst` from `o`.
+floats: Bytes -> I64 -> I64 -> I64 -> F32 -> F32 -> Bytes -> I64 -> I64 -> Nat -> Unit
+floats src base bw frame up down dst o j k =
+  if k == 0 then ()
+    else
+      let i = add-frame32 (unpack-bits-wide src base bw j) frame in
+      let x = mul-f32 (mul-f32 (i64-to-f32 i) up) down in
+      let _ = if 0 <= o && o <= wrapping-sub-i64 (data-bytes/len-i64 dst) 4 then data-bytes/store-le32-at dst o (f32-bits x) else () in
+      floats src base bw frame up down dst (wrapping-add-i64 o 4) (wrapping-add-i64 j 1) (k - 1)
+
+-- | Values `j` onward of a DOUBLE vector, into the bytes of `dst` from `o`.
+doubles: Bytes -> I64 -> I64 -> I64 -> F64 -> F64 -> Bytes -> I64 -> I64 -> Nat -> Unit
+doubles src base bw frame up down dst o j k =
+  if k == 0 then ()
+    else
+      let i = add-frame64 (unpack-bits-wide src base bw j) frame in
+      let x = mul-f64 (mul-f64 (i64-to-f64 i) up) down in
+      let _ = if 0 <= o && o <= wrapping-sub-i64 (data-bytes/len-i64 dst) 8 then data-bytes/store-le64-at dst o (f64-bits x) else () in
+      doubles src base bw frame up down dst (wrapping-add-i64 o 8) (wrapping-add-i64 j 1) (k - 1)
+
+-- | Exceptions `j` onward over the vector of `len` values at `o`, their bits as stored; False
+-- when a position is outside the vector.
+patch: Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> I64 -> Nat -> Bool
+patch src positions stored dst o w len j k =
+  if k == 0 then True
+    else
+      let p = le16-at src (wrapping-add-i64 positions (wrapping-mul-i64 j 2)) in
+      if len <= p then False
+        else if copy-into dst (wrapping-add-i64 o (wrapping-mul-i64 p w)) src (wrapping-add-i64 stored (wrapping-mul-i64 j w)) w then
+          patch src positions stored dst o w len (wrapping-add-i64 j 1) (k - 1)
+        else False
+
+-- The powers of ten, each the nearest value of its type to the exact decimal, as its bits.
+
+-- | `10^k` for `k` from 0 to 10.
+pow10-f32: I64 -> F32
+pow10-f32 k =
+  if eq-i64 k 0 then f32-from-bits 0x3F800000
+    else if eq-i64 k 1 then f32-from-bits 0x41200000
+    else if eq-i64 k 2 then f32-from-bits 0x42C80000
+    else if eq-i64 k 3 then f32-from-bits 0x447A0000
+    else if eq-i64 k 4 then f32-from-bits 0x461C4000
+    else if eq-i64 k 5 then f32-from-bits 0x47C35000
+    else if eq-i64 k 6 then f32-from-bits 0x49742400
+    else if eq-i64 k 7 then f32-from-bits 0x4B189680
+    else if eq-i64 k 8 then f32-from-bits 0x4CBEBC20
+    else if eq-i64 k 9 then f32-from-bits 0x4E6E6B28
+    else f32-from-bits 0x501502F9
+
+-- | `10^(-k)` for `k` from 0 to 10.
+pow10-inv-f32: I64 -> F32
+pow10-inv-f32 k =
+  if eq-i64 k 0 then f32-from-bits 0x3F800000
+    else if eq-i64 k 1 then f32-from-bits 0x3DCCCCCD
+    else if eq-i64 k 2 then f32-from-bits 0x3C23D70A
+    else if eq-i64 k 3 then f32-from-bits 0x3A83126F
+    else if eq-i64 k 4 then f32-from-bits 0x38D1B717
+    else if eq-i64 k 5 then f32-from-bits 0x3727C5AC
+    else if eq-i64 k 6 then f32-from-bits 0x358637BD
+    else if eq-i64 k 7 then f32-from-bits 0x33D6BF95
+    else if eq-i64 k 8 then f32-from-bits 0x322BCC77
+    else if eq-i64 k 9 then f32-from-bits 0x3089705F
+    else f32-from-bits 0x2EDBE6FF
+
+-- | `10^k` for `k` from 0 to 18.
+pow10-f64: I64 -> F64
+pow10-f64 k =
+  if eq-i64 k 0 then f64-from-bits 0x3FF0000000000000
+    else if eq-i64 k 1 then f64-from-bits 0x4024000000000000
+    else if eq-i64 k 2 then f64-from-bits 0x4059000000000000
+    else if eq-i64 k 3 then f64-from-bits 0x408F400000000000
+    else if eq-i64 k 4 then f64-from-bits 0x40C3880000000000
+    else if eq-i64 k 5 then f64-from-bits 0x40F86A0000000000
+    else if eq-i64 k 6 then f64-from-bits 0x412E848000000000
+    else if eq-i64 k 7 then f64-from-bits 0x416312D000000000
+    else if eq-i64 k 8 then f64-from-bits 0x4197D78400000000
+    else if eq-i64 k 9 then f64-from-bits 0x41CDCD6500000000
+    else if eq-i64 k 10 then f64-from-bits 0x4202A05F20000000
+    else if eq-i64 k 11 then f64-from-bits 0x42374876E8000000
+    else if eq-i64 k 12 then f64-from-bits 0x426D1A94A2000000
+    else if eq-i64 k 13 then f64-from-bits 0x42A2309CE5400000
+    else if eq-i64 k 14 then f64-from-bits 0x42D6BCC41E900000
+    else if eq-i64 k 15 then f64-from-bits 0x430C6BF526340000
+    else if eq-i64 k 16 then f64-from-bits 0x4341C37937E08000
+    else if eq-i64 k 17 then f64-from-bits 0x4376345785D8A000
+    else f64-from-bits 0x43ABC16D674EC800
+
+-- | `10^(-k)` for `k` from 0 to 18.
+pow10-inv-f64: I64 -> F64
+pow10-inv-f64 k =
+  if eq-i64 k 0 then f64-from-bits 0x3FF0000000000000
+    else if eq-i64 k 1 then f64-from-bits 0x3FB999999999999A
+    else if eq-i64 k 2 then f64-from-bits 0x3F847AE147AE147B
+    else if eq-i64 k 3 then f64-from-bits 0x3F50624DD2F1A9FC
+    else if eq-i64 k 4 then f64-from-bits 0x3F1A36E2EB1C432D
+    else if eq-i64 k 5 then f64-from-bits 0x3EE4F8B588E368F1
+    else if eq-i64 k 6 then f64-from-bits 0x3EB0C6F7A0B5ED8D
+    else if eq-i64 k 7 then f64-from-bits 0x3E7AD7F29ABCAF48
+    else if eq-i64 k 8 then f64-from-bits 0x3E45798EE2308C3A
+    else if eq-i64 k 9 then f64-from-bits 0x3E112E0BE826D695
+    else if eq-i64 k 10 then f64-from-bits 0x3DDB7CDFD9D7BDBB
+    else if eq-i64 k 11 then f64-from-bits 0x3DA5FD7FE1796495
+    else if eq-i64 k 12 then f64-from-bits 0x3D719799812DEA11
+    else if eq-i64 k 13 then f64-from-bits 0x3D3C25C268497682
+    else if eq-i64 k 14 then f64-from-bits 0x3D06849B86A12B9B
+    else if eq-i64 k 15 then f64-from-bits 0x3CD203AF9EE75616
+    else if eq-i64 k 16 then f64-from-bits 0x3C9CD2B297D889BC
+    else if eq-i64 k 17 then f64-from-bits 0x3C670EF54646D497
+    else f64-from-bits 0x3C32725DD1D243AC

@@ -2,7 +2,7 @@
 
 A reader of Apache Parquet files in Cinch, decoding into cinch-arrow's array types. It reads
 the footer (Thrift's compact protocol), row groups and column chunks, data pages v1 and v2
-and dictionary pages, with every encoding the format defines for values but one (ALP), every
+and dictionary pages, with every encoding the format defines for values, every
 codec Cinch's standard library decodes, and nested data (lists, maps, structs) assembled from
 definition and repetition levels. A writer writes flat tables back. It is one of the
 Cinch Ports, the first of our three Cinch projects (cinch-arrow's README, "Three projects").
@@ -18,19 +18,18 @@ projects, or the Cinch project. Where this reader and the format disagree, the b
 | --- | --- | --- |
 | Footer: Thrift compact protocol, `FileMetaData`, schema, row groups, column chunks, key-value metadata | Written | Every parquet-testing file whose footer is not encrypted |
 | Pages: data v1 and v2, dictionary, page index skipped; v2's uncompressed levels and `is_compressed` | Written | conformance |
-| Values: PLAIN, PLAIN_DICTIONARY and RLE_DICTIONARY, RLE (booleans), DELTA_BINARY_PACKED, DELTA_LENGTH_BYTE_ARRAY, DELTA_BYTE_ARRAY (byte arrays and fixed-length), BYTE_STREAM_SPLIT | Written | conformance |
+| Values: PLAIN, PLAIN_DICTIONARY and RLE_DICTIONARY, RLE (booleans), DELTA_BINARY_PACKED, DELTA_LENGTH_BYTE_ARRAY, DELTA_BYTE_ARRAY (byte arrays and fixed-length), BYTE_STREAM_SPLIT, ALP | Written | conformance; ALP's integer step also by proof (below) |
 | Levels: RLE/bit-packed hybrid, up to the width the format allows | Written | conformance |
 | Codecs: Snappy, gzip, Zstandard, LZ4 raw, LZ4 in Hadoop's framing (and the older files that put a raw block or a frame there), through `Text.Snappy`, `Text.Gzip`, `Text.Zstd`, `Text.Lz4` | Written | conformance |
 | Arrow types as pyarrow gives them: logical and converted types, INT96 timestamps, decimals of 128 and 256 bits, FLOAT16, UUID and other fixed-length binaries, `null` | Written | conformance (types compared as text) |
 | Nested: optional and repeated groups, the LIST and MAP conventions and their backward-compatibility rules, a MAP of keys only | Written | conformance |
-| ALP, LZO, Brotli, BIT_PACKED levels, encrypted footers and columns | Refused with an error naming what stopped it | ALP is the one the `parquet` crate reads: conformance counts it against this reader |
+| LZO, Brotli, BIT_PACKED levels, encrypted footers and columns | Refused with an error naming what stopped it | No reference here reads a file that needs one |
 | Writer: flat columns (booleans, integers of 8 to 64 bits, floats, date32, timestamps, strings, binaries), nullable or not, PLAIN values and RLE definition levels, one page per column chunk and one row group per batch; uncompressed, Snappy, gzip, LZ4 raw | Written | pyarrow reads every written file as it reads the original (below) |
 | Writer: nested types, decimals, half floats, dictionary and delta encodings, several pages a chunk, statistics; Zstandard | Next | Zstandard waits for a compressor in Cinch's standard library, which only decodes it |
 | Benchmarks against the `parquet` crate and pyarrow | Written | "Speed" |
 
-**Conformance: 83 of the 84 parquet-testing files a reference reads, read here, give the same
-schema and the same values; the 84th uses ALP, which this reader refuses**
-(`run.py conformance`; 102 files at parquet-testing `dd09f358`; Stage 3 at Cinch `078988572`
+**Conformance: all 84 parquet-testing files that a reference reads give the same schema and the
+same values here** (`run.py conformance`; 102 files at parquet-testing `dd09f358`; Stage 3 at Cinch `078988572`
 with the whole patch series, cinch-arrow `e54baa8`, chatg, 2026-12-24).
 `conformance/run.py` reads each file with `pqread` and with a reference, and compares their
 text; the per-file outcomes land in `scratch/conformance/summary.txt`. The reference is pyarrow
@@ -38,8 +37,7 @@ text; the per-file outcomes land in `scratch/conformance/summary.txt`. The refer
 it is the Rust `parquet` crate 60.2.0: `competitors/`' `pq2ipc` writes the crate's reading as
 an Arrow IPC file, which pyarrow reads and prints as it prints its own, so both judges'
 readings take one text form. The crate judges 6: `file_reference`, `file_reference_shapes`,
-`finite_vector_v1`, `finite_vector_v2` and `incorrect_map_schema` agree, and `alp_extended`
-is refused here. Two of pyarrow's 78 count by the file's own documentation, not pyarrow's
+`finite_vector_v1`, `finite_vector_v2`, `incorrect_map_schema` and `alp_extended`. Two of pyarrow's 78 count by the file's own documentation, not pyarrow's
 reading: `empty_data_pages_v1` and `_v2`, whose `.md` says a reader must skip the empty pages
 and read 1, 2, 3, which this reader does and pyarrow 23.0.1 does not (it reads no rows).
 
@@ -51,6 +49,16 @@ overflow), and two this reader reads that both references refuse as invalid:
 `int32_with_uuid_logical_type` (a UUID annotation on INT32). Whether a reader should refuse
 those or read the physical values is not yet settled here; this one reads the physical values.
 
+**ALP is also compared bit for bit, and partly proved.** `alp_extended` stores each ALP column
+beside the same values in PLAIN, and `bitcheck` finds all 40 of its FLOAT and DOUBLE column
+chunks equal bit for bit, NaN payloads, infinities, negative zeros and subnormals included.
+`run.py prove` has Stage 3 prove the integer half of the decoder (`proofs/alp-check.cinch`):
+adding a vector's frame to a stored difference gives back the integer the specification's
+encoder started from, for every 32-bit and 64-bit integer and every frame, and packed values
+take the least whole number of bytes that holds them. Three false versions of those statements
+are refused. Tested and not proved: the bit unpacking, the two floating-point multiplications,
+and the exceptions.
+
 **The writer: all 212 files written read back the same in pyarrow.** `conformance/write.py`
 (part of `--conformance`) reads each of the 76 files above with this reader (the two
 `empty_data_pages` files left out), writes it back with `pqwrite` once per codec the writer
@@ -60,7 +68,8 @@ all, and every one agrees. 23 files hold a column type not written yet (lists, m
 decimals, half floats, fixed-length binaries), which the writer refuses by name.
 
 What "the same values" means: every value, null and nesting compared one row at a time, a
-float by its bits, a decimal by its two's complement; the schema by field names, Arrow types
+float by its bits (every NaN alike; the ALP columns' NaNs by their bits too, through
+`bitcheck`), a decimal by its two's complement; the schema by field names, Arrow types
 and nullability as pyarrow prints them (map fields by key and item types). Untested: files
 written by other writers beyond those in parquet-testing, very large files (the reader holds
 the file and the table in memory), and malformed input beyond what parquet-testing holds
@@ -148,6 +157,7 @@ table shape: what it tells is where the time goes, not how other files will fare
   run.py fetch              # parquet-testing at its pin, competitors/' and routes/crates' crates, once
   run.py lock               # the lockfiles fetch resolved, brought back to commit
   run.py conformance        # every parquet-testing file, read here and by pyarrow; the report into scratch/conformance/
+  run.py prove              # the claims port.json states, and their false versions refused; into proofs/result.json
   run.py compare            # this reader, the parquet crate and pyarrow, timed (a timing step)
   run.py entry -- pqread.cinch /path/on/that/machine.parquet   # any entry, with arguments
   run.py profile -- callgrind snappy 1 40   # the reader under callgrind (or perf) on a bench file
@@ -212,10 +222,12 @@ tree's children (a5). Both were rewritten (a helper function; a `Nat` depth thro
 
 | Path | What |
 | --- | --- |
-| `parquet/` | The reader: `thrift` (compact protocol), `meta` (footer and page headers), `schema` (the schema tree and its Arrow types), `rle` (levels, bit-packing, DELTA_BINARY_PACKED), `codec` (decompression), `column` (a column chunk's pages to levels and values), `assemble` (levels to Arrow arrays), `read` (`read-parquet`), `load` (a file into memory), `bytes` (little-endian loads and stores) |
+| `parquet/` | The reader: `thrift` (compact protocol), `meta` (footer and page headers), `schema` (the schema tree and its Arrow types), `rle` (levels, bit-packing, DELTA_BINARY_PACKED), `alp` (ALP's vectors to floats), `codec` (decompression), `column` (a column chunk's pages to levels and values), `assemble` (levels to Arrow arrays), `read` (`read-parquet`), `load` (a file into memory), `bytes` (little-endian loads and stores) |
 | `parquet/write.cinch` | The writer: `write-parquet`, Thrift's compact protocol written, pages and the footer |
 | `pqread.cinch`, `conformance/run.py` | The conformance reader, and the run that compares it with pyarrow |
 | `pqwrite.cinch`, `conformance/write.py` | The writer's probe (read a file, write it back), and the run that has pyarrow read what it wrote |
+| `bitcheck.cinch` | Compares a file's FLOAT and DOUBLE columns with the first of their type, bit for bit (part of the `conformance` step) |
+| `proofs/` | `alp-check.cinch`, the program whose Stage 3 build discharges the ALP claim; `false/`, wrong versions of it that must be refused; `result.json`, the last `prove` run |
 | `profile.cinch` | Reads a file `K` times and nothing else, for a profiler (the `profile` step) |
 | `compare.cinch`, `bench/` | The bench: `pages` (decompression alone), `routes` (the crate and pyarrow as the routes call them), `make.py` (the files), `compare.py` (medians and the record), `record.py` (private-runner's portbench copy) |
 | `competitors/` | The plain Rust around the `parquet` crate that the routes' bridge builds in, and `pq2ipc`, the crate as conformance's second judge; built on the VM only |

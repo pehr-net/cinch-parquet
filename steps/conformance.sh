@@ -1,22 +1,26 @@
-# Build pqread.cinch and pqwrite.cinch with Stage 3 and competitors/' pq2ipc, then run
+# Build pqread.cinch, pqwrite.cinch and bitcheck.cinch with Stage 3 and competitors/' pq2ipc, then run
 # conformance/run.py (the reader against pyarrow, or the parquet crate where pyarrow refuses a
 # file) and conformance/write.py (what the writer writes, read by pyarrow) over
-# parquet-testing's data/. The report directory is packed into PORT_OUT for the driver to
+# parquet-testing's data/, then bitcheck.cinch (the ALP columns against the PLAIN ones beside them,
+# bit for bit). The report directory is packed into PORT_OUT for the driver to
 # unpack into scratch/conformance/ (port.json, step "conformance"). Argument: the
 # optimisation level (2).
 set -o pipefail
 . steps/env.sh
 opt=${1:-2}
-rm -f "$PROGRAMS/pqread" "$PROGRAMS/pqwrite"
+rm -f "$PROGRAMS/pqread" "$PROGRAMS/pqwrite" "$PROGRAMS/bitcheck"
 stage3 pqread.cinch "$opt" 2>&1 | tail -20
 stage3 pqwrite.cinch "$opt" 2>&1 | tail -20
+stage3 bitcheck.cinch "$opt" 2>&1 | tail -20
 [ -x "$PROGRAMS/pqread" ] || { echo "pqread: build failed"; exit 1; }
 [ -x "$PROGRAMS/pqwrite" ] || { echo "pqwrite: build failed"; exit 1; }
+[ -x "$PROGRAMS/bitcheck" ] || { echo "bitcheck: build failed"; exit 1; }
 cargo build --release --offline --locked --quiet --manifest-path competitors/Cargo.toml \
   --target-dir "$COMPETITORS" --bin pq2ipc || exit 1
 mkdir -p report
 python3 -I conformance/run.py "$PROGRAMS/pqread" "$TESTING_SRC/data" report "$COMPETITORS/release/pq2ipc"
 code=$?
 python3 -I conformance/write.py "$PROGRAMS/pqwrite" "$TESTING_SRC/data" report "$PORT_CACHE/written" || code=$?
+"$PROGRAMS/bitcheck" "$TESTING_SRC/data/alp_extended.zstd.parquet" 2>&1 | tee report/bitcheck.txt || code=$?
 tar -czf "$PORT_OUT/report.tar.gz" -C report .
 exit $code

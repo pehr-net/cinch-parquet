@@ -17,7 +17,7 @@ import data/bytes as data-bytes
 import data/nat as nat
 import parquet/bytes (le64-at, nat-of, set-le32, set-le64, set-u8, u8-at)
 
-export uvarint, bits-at, put-slot, unpack-bits, rle-decode, dbp-decode, dbp-header
+export uvarint, bits-at, put-slot, unpack-bits, rle-decode, dbp-decode, dbp-header, sign32, unpack-bits-wide
 
 -- The loops below store with the bytes primitives directly, each under its own bound, rather
 -- than through parquet/bytes' `set-u8`, `set-le32` and `set-le64`: Stage 3 passes a `Bytes` to

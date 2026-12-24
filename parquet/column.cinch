@@ -3,7 +3,7 @@
 -- `parquet/assemble` turns leaves into Arrow arrays.
 --
 -- Upstream (upstream.json): apache/parquet-format apache-parquet-format-2.14.0 at 04d56f291,
--- src/main/thrift/parquet.thrift, Encodings.md, README.md.
+-- src/main/thrift/parquet.thrift, Encodings.md, README.md; ALP is parquet/alp.
 --
 -- A leaf holds every level of the chunk, one byte each (`defs`, `reps`;
 -- empty when the column's maximum level is 0, so every level is 0), and its
@@ -17,7 +17,7 @@
 -- compressed), index pages skipped. Levels are RLE/bit-packed hybrid. Values:
 -- PLAIN, PLAIN_DICTIONARY and RLE_DICTIONARY, RLE (booleans),
 -- DELTA_BINARY_PACKED (INT32, INT64), DELTA_LENGTH_BYTE_ARRAY and
--- DELTA_BYTE_ARRAY (BYTE_ARRAY), BYTE_STREAM_SPLIT (fixed widths). The
+-- DELTA_BYTE_ARRAY (BYTE_ARRAY), BYTE_STREAM_SPLIT (fixed widths), ALP (FLOAT, DOUBLE). The
 -- deprecated BIT_PACKED levels are refused.
 --
 -- Buffers are sized from the chunk's metadata before the first page (the
@@ -28,6 +28,7 @@
 import data/bytes as bytes
 import data/list (count)
 import data/string as string
+import parquet/alp (alp-decode)
 import parquet/bytes (copy-into, grow, le32-at, le64-at, nat-of, set-le32, set-le64, slice, u8-at)
 import parquet/codec (codec-name, decompress)
 import parquet/meta (ColMeta, page-header, PageHeader)
@@ -256,6 +257,9 @@ values acc ptype w enc body p end count dict =
         else
           let _ = unsplit body p count acc.avals (wrapping-mul-i64 at w) w 0 (nat-of count) in
           advance acc count
+    else if eq-i64 enc 10 && (eq-i64 ptype 4 || eq-i64 ptype 5) then (case alp-decode body p end acc.avals at w count of
+      Err e -> Err e
+      Ok _ -> advance acc count)
     else Err (string/concat "encoding not supported: " (string/concat (string/from-i64 enc) (string/concat " for physical type " (string/from-i64 ptype))))
 
 pair-a: (I64, I64) -> I64

@@ -1,0 +1,9 @@
+-- | A false version of proofs/alp-check's bit-bytes-least: a byte tighter than the padding allows. The prover must refuse it.
+
+import parquet/alp (bit-bytes)
+
+proof bit-bytes-least: (bits: I64) -> (lo: le-i64 0 bits == True) -> (hi: le-i64 bits 2097152 == True) -> lt-i64 (wrapping-shl-i64 (bit-bytes bits) 3) (wrapping-add-i64 bits 7) == True
+bit-bytes-least bits lo hi = by bv_decide
+
+main: Unit -> Int
+main _ = 0

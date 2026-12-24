@@ -6,9 +6,11 @@
   "upstream.json",
   "pqread.cinch",
   "pqwrite.cinch",
+  "bitcheck.cinch",
   "compare.cinch",
   "profile.cinch",
   "parquet",
+  "proofs",
   "conformance",
   "bench",
   "competitors/Cargo.toml",
@@ -86,6 +88,16 @@
    "help": "the reader under callgrind or perf on a bench file: callgrind|perf CODEC [K] [LINES] [INCLUSIVE]",
    "sandbox": "build",
    "script": "steps/profile.sh"
+  }
+ },
+ "proofs": {
+  "kernel/matches-reference": {
+   "claim": "parquet/alp's integer step inverts the specification's encoder (AlpEncoding.md, PackedValues): for every 32-bit integer (FLOAT) and every 64-bit integer (DOUBLE), adding the frame to the stored difference gives the integer back, whatever the frame; and packed values take the least whole number of bytes that holds them",
+   "status": "partial",
+   "tested": "the bit unpacking, the two floating multiplications, the exceptions and every other decoder, by conformance against pyarrow and the parquet crate",
+   "check": "proofs/alp-check.cinch",
+   "proved": ["parquet/alp.cinch"],
+   "false": "proofs/false/alp-matches-reference"
   }
  },
  "benches": {"compare": {

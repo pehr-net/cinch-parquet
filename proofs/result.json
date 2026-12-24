@@ -1,0 +1,27 @@
+{
+ "date": "2026-12-24T14:50:38-0600",
+ "port_commit": "06c9ae032-dirty",
+ "machine": "chatg",
+ "stage3": "/var/lib/cinch-arrow/work/cinch-stage3-up/build/bootstrap/stage3",
+ "opt": 2,
+ "claims": {
+  "kernel/matches-reference": {
+   "claim": "parquet/alp's integer step inverts the specification's encoder (AlpEncoding.md, PackedValues): for every 32-bit integer (FLOAT) and every 64-bit integer (DOUBLE), adding the frame to the stored difference gives the integer back, whatever the frame; and packed values take the least whole number of bytes that holds them",
+   "check": "proofs/alp-check.cinch",
+   "built": true,
+   "obligations": null,
+   "files": {
+    "parquet/alp.cinch": "281bd568a5e2bc64aef81ed51da85446a43fa450",
+    "proofs/alp-check.cinch": "07bff8160c5088e99eb1f99b6757063c4c8316d4",
+    "proofs/false/alp-matches-reference/bit-bytes-tight.cinch": "a2f707c8049c1e5c92fdaaf02ec5723c131f74fe",
+    "proofs/false/alp-matches-reference/frame32-no-wrap.cinch": "2ad7a955af37ef7776008e90930341afeefcbdb8",
+    "proofs/false/alp-matches-reference/frame64-twice.cinch": "b2fb1fd9ec4f0f2221ac06f23babbc1a09e54cad"
+   },
+   "false": {
+    "proofs/false/alp-matches-reference/bit-bytes-tight.cinch": "refused",
+    "proofs/false/alp-matches-reference/frame32-no-wrap.cinch": "refused",
+    "proofs/false/alp-matches-reference/frame64-twice.cinch": "refused"
+   }
+  }
+ }
+}

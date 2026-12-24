@@ -1,0 +1,9 @@
+-- | A false version of proofs/alp-check's frame64-inverts: the delta is taken from the wrong side. The prover must refuse it.
+
+import parquet/alp (add-frame64)
+
+proof frame64-inverts: (i: I64) -> (frame: I64) -> add-frame64 (wrapping-sub-i64 frame i) frame == i
+frame64-inverts i frame = by bv_decide
+
+main: Unit -> Int
+main _ = 0
