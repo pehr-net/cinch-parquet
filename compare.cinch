@@ -24,7 +24,7 @@
 -- Exit status: 0 done; 2 a file could not be read; 3 pyarrow could not be imported; 64 a bad
 -- command line. A library that fails prints its answer as the most negative I64.
 
-import arrow/array (Batch)
+import arrow/array (ArrowArray, Batch)
 import bench/pages (decompress-file)
 import bench/routes (held-file, held-label, Hold, py-read, pyarrow-ready, rs-pages, rs-read, with-held)
 import data/list (foldr)

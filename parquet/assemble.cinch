@@ -22,7 +22,9 @@
 
 import arrow/array (arrays-of, ArraysEnd, ArrowArray, ArrowType, fixed-bytes, NoDict, TBool, TDecimal, TList, TMap, TNull, TTimestamp)
 import arrow/buf (Buf, buf-of, nat-of)
-import data/bytes as bytes
+-- `data-bytes`, not `bytes`: the selection from parquet/bytes also binds `bytes/`, and
+-- both modules export `set-u8`.
+import data/bytes as data-bytes
 import data/list (elem)
 import data/nat as nat
 import data/string as string
@@ -63,7 +65,7 @@ kids-leaves d ns acc = case ns of
 -- | Byte `i` of `b`, 0 outside it: parquet/bytes' `u8-at`, kept in this module so the
 -- per-value level reads below compile inline rather than as a call into another module.
 level-at: Bytes -> I64 -> I64
-level-at b i = if 0 <= i && i < bytes/len-i64 b then u8-to-i64 (bytes/get-u8-at b i) else 0
+level-at b i = if 0 <= i && i < data-bytes/len-i64 b then u8-to-i64 (data-bytes/get-u8-at b i) else 0
 
 def-at: Leaf -> I64 -> I64
 def-at l i = if eq-i64 l.maxdef 0 then 0 else level-at l.defs i
@@ -99,15 +101,15 @@ set-bit b s =
 -- than the slots need.
 slots-validity: Leaf -> I64 -> I64 -> I64 -> (I64, (Bytes, I64))
 slots-validity l e r nd =
-  if nd < 0 || nd <= 0 && all-slots l e then (count-slots l e r, (bytes/new 0, 0))
+  if nd < 0 || nd <= 0 && all-slots l e then (count-slots l e r, (data-bytes/new 0, 0))
     else
-      let bits = bytes/new (nat-of (wrapping-shr-i64 (wrapping-add-i64 l.lcount 7) 3)) in
+      let bits = data-bytes/new (nat-of (wrapping-shr-i64 (wrapping-add-i64 l.lcount 7) 3)) in
       if all-slots l e then
           let n = l.lcount in
           let valid = valid-flat l.defs l.maxdef nd bits 0 0 (nat-of n) in
-          (n, if eq-i64 valid n then (bytes/new 0, 0) else (bits, wrapping-sub-i64 n valid))
+          (n, if eq-i64 valid n then (data-bytes/new 0, 0) else (bits, wrapping-sub-i64 n valid))
         else case valid-bits l.defs l.reps l.maxdef l.maxrep e r nd bits 0 0 0 (nat-of l.lcount) of
-          (n, valid) -> (n, if eq-i64 valid n then (bytes/new 0, 0) else (bits, wrapping-sub-i64 n valid))
+          (n, valid) -> (n, if eq-i64 valid n then (data-bytes/new 0, 0) else (bits, wrapping-sub-i64 n valid))
 
 -- | A flat column's validity. Eight entries at a time when all eight are defined (one load
 -- of their levels, one byte of bitmap); entry by entry otherwise.
@@ -118,13 +120,13 @@ valid-flat defs md nd bits i valid k =
       -- inline store, friction 43: back to the helper once patched
       let put-i = (wrapping-shr-i64 i 3) in
       let put-v = 255 in
-      let _ = if 0 <= put-i && put-i < bytes/len-i64 bits then bytes/set-u8-at bits put-i (wrapping-i64-to-u8 put-v) else () in
+      let _ = if 0 <= put-i && put-i < data-bytes/len-i64 bits then data-bytes/set-u8-at bits put-i (wrapping-i64-to-u8 put-v) else () in
       valid-flat defs md nd bits (wrapping-add-i64 i 8) (wrapping-add-i64 valid 8) (k - 8)
     else if nd <= lv-def defs md i then
       -- inline store, friction 43: back to the helper once patched
       let bit-at = wrapping-shr-i64 i 3 in
       let bit-v = bit-or-i64 (level-at bits bit-at) (wrapping-shl-i64 1 (wrapping-i64-to-u32 (bit-and-i64 i 7))) in
-      let _ = if 0 <= bit-at && bit-at < bytes/len-i64 bits then bytes/set-u8-at bits bit-at (wrapping-i64-to-u8 bit-v) else () in
+      let _ = if 0 <= bit-at && bit-at < data-bytes/len-i64 bits then data-bytes/set-u8-at bits bit-at (wrapping-i64-to-u8 bit-v) else () in
       valid-flat defs md nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 valid 1) (k - 1)
     else valid-flat defs md nd bits (wrapping-add-i64 i 1) valid (k - 1)
 
@@ -138,7 +140,7 @@ valid-bits defs reps md mr e r nd bits i s valid k =
           -- inline store, friction 43: back to the helper once patched
           let bit-at = wrapping-shr-i64 s 3 in
           let bit-v = bit-or-i64 (level-at bits bit-at) (wrapping-shl-i64 1 (wrapping-i64-to-u32 (bit-and-i64 s 7))) in
-          let _ = if 0 <= bit-at && bit-at < bytes/len-i64 bits then bytes/set-u8-at bits bit-at (wrapping-i64-to-u8 bit-v) else () in
+          let _ = if 0 <= bit-at && bit-at < data-bytes/len-i64 bits then data-bytes/set-u8-at bits bit-at (wrapping-i64-to-u8 bit-v) else () in
           valid-bits defs reps md mr e r nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) (wrapping-add-i64 valid 1) (k - 1)
         else valid-bits defs reps md mr e r nd bits (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) valid (k - 1)
     else valid-bits defs reps md mr e r nd bits (wrapping-add-i64 i 1) s valid (k - 1)
@@ -147,12 +149,12 @@ valid-bits defs reps md mr e r nd bits i s valid k =
 -- and holds the entries after it that are elements `(e2, r2)`.
 list-offsets: Leaf -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes
 list-offsets l e r e2 r2 n =
-  let offs = bytes/new (nat-of (wrapping-mul-i64 4 (wrapping-add-i64 n 1))) in
+  let offs = data-bytes/new (nat-of (wrapping-mul-i64 4 (wrapping-add-i64 n 1))) in
   let total = offsets-go l.defs l.reps l.maxrep e r e2 r2 offs 0 0 0 (nat-of l.lcount) in
   -- inline store, friction 43: back to the helper once patched
   let put-i = (wrapping-mul-i64 4 n) in
   let put-v = total in
-  let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes/len-i64 offs) 4 then bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
+  let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (data-bytes/len-i64 offs) 4 then data-bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
   offs
 
 offsets-go: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> I64
@@ -168,7 +170,7 @@ offsets-go defs reps mr e r e2 r2 offs i o elems k =
 -- Arrays ---------------------------------------------------------------------
 
 empty: Unit -> Buf
-empty _ = buf-of (bytes/new 0)
+empty _ = buf-of (data-bytes/new 0)
 
 make: ArrowType -> I64 -> (Bytes, I64) -> Bytes -> Bytes -> List ArrowArray -> ArrowArray
 make kind n valid offs vals kids = case valid of
@@ -193,7 +195,7 @@ array-of d leaves n e r =
           let count = count-slots l e r in
           case value-of (d - 1) leaves n n.sdef n.srep -1 of
             Err x -> Err x
-            Ok elem -> Ok (make (node-type n) count (bytes/new 0, 0) (list-offsets l e r n.sdef n.srep count) (bytes/new 0) [elem])
+            Ok elem -> Ok (make (node-type n) count (data-bytes/new 0, 0) (list-offsets l e r n.sdef n.srep count) (data-bytes/new 0) [elem])
     else value-of (d - 1) leaves n e r (if eq-i64 n.el.rep 1 then n.sdef else -1)
 
 -- | The type of a node's own values: a repeated node's element type.
@@ -228,19 +230,19 @@ value-in d leaves n e r l count valid =
         Ok kids ->
           let entries = element-type kind in
           let elems = count-slots l kv.sdef kv.srep in
-          Ok (make kind count valid (list-offsets l e r kv.sdef kv.srep count) (bytes/new 0)
-            [make entries elems (bytes/new 0, 0) (bytes/new 0) (bytes/new 0) kids])
+          Ok (make kind count valid (list-offsets l e r kv.sdef kv.srep count) (data-bytes/new 0)
+            [make entries elems (data-bytes/new 0, 0) (data-bytes/new 0) (data-bytes/new 0) kids])
       _ -> Err "map group without its key_value child")
     else if is-list-group n then (case list-element n of
       Some (c, same) ->
         let elem = if same then value-of d leaves c c.sdef c.srep -1 else array-of d leaves (only-kid c) c.sdef c.srep in
         (case elem of
           Err x -> Err x
-          Ok a -> Ok (make kind count valid (list-offsets l e r c.sdef c.srep count) (bytes/new 0) [a]))
+          Ok a -> Ok (make kind count valid (list-offsets l e r c.sdef c.srep count) (data-bytes/new 0) [a]))
       None -> Err "list group without a repeated child")
     else case kids-of d leaves n.kids e r Nil of
       Err x -> Err x
-      Ok kids -> Ok (make kind count valid (bytes/new 0) (bytes/new 0) kids)
+      Ok kids -> Ok (make kind count valid (data-bytes/new 0) (data-bytes/new 0) kids)
 
 kids-of: Nat -> List Leaf -> SNodes -> I64 -> I64 -> List ArrowArray -> Result String (List ArrowArray)
 kids-of d leaves ns e r acc = case ns of
@@ -280,21 +282,21 @@ leaf-array l el kind e r count valid =
       case kind of
         TDecimal bits _ _ ->
           let c = conv-of l kind in
-          let out = bytes/new (nat-of (wrapping-mul-i64 count c.ow)) in
+          let out = data-bytes/new (nat-of (wrapping-mul-i64 count c.ow)) in
           let _ = spread l e r c out in
-          Ok (make kind count valid (bytes/new 0) out Nil)
+          Ok (make kind count valid (data-bytes/new 0) out Nil)
         _ ->
           let offs = if all-slots l e && eq-i64 l.lcount l.nv then l.offs else string-offsets l e r count in
           Ok (make kind count valid offs l.data Nil)
     else
       let c = conv-of l kind in
       let dense = all-slots l e && eq-i64 l.lcount l.nv && eq-i64 c.mode 0 && eq-i64 c.ow l.width in
-      if dense then Ok (make kind count valid (bytes/new 0) l.vals Nil)
+      if dense then Ok (make kind count valid (data-bytes/new 0) l.vals Nil)
         else
           let size = if eq-i64 c.mode 5 then wrapping-shr-i64 (wrapping-add-i64 count 7) 3 else wrapping-mul-i64 count c.ow in
-          let out = bytes/new (nat-of size) in
+          let out = data-bytes/new (nat-of size) in
           let _ = spread l e r c out in
-          Ok (make kind count valid (bytes/new 0) out Nil)
+          Ok (make kind count valid (data-bytes/new 0) out Nil)
 
 is-null-type: ArrowType -> Bool
 is-null-type t = case t of
@@ -304,7 +306,7 @@ is-null-type t = case t of
 -- | Byte-array offsets: slot `s` ends where value `k` ends, a null adding nothing.
 string-offsets: Leaf -> I64 -> I64 -> I64 -> Bytes
 string-offsets l e r count =
-  let offs = bytes/new (nat-of (wrapping-mul-i64 4 (wrapping-add-i64 count 1))) in
+  let offs = data-bytes/new (nat-of (wrapping-mul-i64 4 (wrapping-add-i64 count 1))) in
   let _ = offsets-of l.defs l.reps l.maxdef l.maxrep e r l.offs offs 0 4 0 (nat-of l.lcount) in
   offs
 
@@ -316,7 +318,7 @@ offsets-of defs reps md mr e r loffs offs i o v k =
       -- inline store, friction 43: back to the helper once patched
       let put-i = o in
       let put-v = (le32-at loffs v2) in
-      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes/len-i64 offs) 4 then bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (data-bytes/len-i64 offs) 4 then data-bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
       offsets-of defs reps md mr e r loffs offs (wrapping-add-i64 i 1) (wrapping-add-i64 o 4) v2 (k - 1)
     else offsets-of defs reps md mr e r loffs offs (wrapping-add-i64 i 1) o v (k - 1)
 
@@ -367,11 +369,11 @@ spread-go l e r c out i s v k =
           let _ = if eq-i64 c.mode 0 && eq-i64 w 4 then
                     let x = le32-at l.vals (wrapping-mul-i64 v 4) in
                     let o = wrapping-mul-i64 s 4 in
-                    if 0 <= o && o <= wrapping-sub-i64 (bytes/len-i64 out) 4 then bytes/store-le32-at out o (wrapping-i64-to-u32 x) else ()
+                    if 0 <= o && o <= wrapping-sub-i64 (data-bytes/len-i64 out) 4 then data-bytes/store-le32-at out o (wrapping-i64-to-u32 x) else ()
                   else if eq-i64 c.mode 0 && eq-i64 w 8 then
                     let x = le64-at l.vals (wrapping-mul-i64 v 8) in
                     let o = wrapping-mul-i64 s 8 in
-                    if 0 <= o && o <= wrapping-sub-i64 (bytes/len-i64 out) 8 then bytes/store-le64-at out o (wrapping-i64-to-u64 x) else ()
+                    if 0 <= o && o <= wrapping-sub-i64 (data-bytes/len-i64 out) 8 then data-bytes/store-le64-at out o (wrapping-i64-to-u64 x) else ()
                   else put l c out s v in
           spread-go l e r c out (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) (wrapping-add-i64 v 1) (k - 1)
         else spread-go l e r c out (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) v (k - 1)
@@ -407,7 +409,7 @@ sign-fill out at ow x =
   -- inline store, friction 43: back to the helper once patched
   let put-i = at in
   let put-v = x in
-  let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes/len-i64 out) 8 then bytes/store-le64-at out put-i (wrapping-i64-to-u64 put-v) else () in
+  let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (data-bytes/len-i64 out) 8 then data-bytes/store-le64-at out put-i (wrapping-i64-to-u64 put-v) else () in
   fill-byte out (wrapping-add-i64 at 8) (if x < 0 then 255 else 0) (nat-of (wrapping-sub-i64 ow 8))
 
 fill-byte: Bytes -> I64 -> I64 -> Nat -> Unit
@@ -417,7 +419,7 @@ fill-byte out at b k =
       -- inline store, friction 43: back to the helper once patched
       let put-i = at in
       let put-v = b in
-      let _ = if 0 <= put-i && put-i < bytes/len-i64 out then bytes/set-u8-at out put-i (wrapping-i64-to-u8 put-v) else () in
+      let _ = if 0 <= put-i && put-i < data-bytes/len-i64 out then data-bytes/set-u8-at out put-i (wrapping-i64-to-u8 put-v) else () in
       fill-byte out (wrapping-add-i64 at 1) b (k - 1)
 
 -- | `len` big-endian bytes from `src` at `p`, written as `ow` little-endian
