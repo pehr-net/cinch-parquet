@@ -6,7 +6,7 @@
 -- Prints each case that fails and exits 1; prints the count and exits 0 when all hold.
 
 import data/bytes (from-list)
-import data/bytes as bytes
+import data/bytes as data-bytes
 import data/string as string
 import parquet/bytes (nat-of, set-u8, u8-at)
 import parquet/column (read-chunk)
@@ -16,13 +16,15 @@ import parquet/rle (dbp-decode, dbp-header, rle-decode)
 say: String -> [IO] Unit
 say s = ioWrite (string/to-bytes (string/concat s "\n"))
 
--- | 0 when `ok`, else 1 after naming the case.
-case-of: String -> Bool -> [IO] Int
-case-of name ok =
-  if ok then 0
-    else
-      let _ = say (string/concat "FAILED: " name) in
-      1
+-- | How many of `cases` fail, each failing one named.
+failed: List (String, Bool) -> Int -> [IO] Int
+failed cases n = case cases of
+  Nil -> n
+  Cons (name, ok) rest ->
+    if ok then failed rest n
+      else do
+        _ <- say (string/concat "FAILED: " name)
+        failed rest (n + 1)
 
 second: (I64, I64) -> I64
 second p = case p of
@@ -34,26 +36,26 @@ header-cut = eq-i64 (second (dbp-header (from-list [5, 6, 128]) 2 3)) -1
 
 -- | A run whose third varint does not end, after bytes that would read as a block.
 count-cut: Bool
-count-cut = eq-i64 (second (dbp-decode (from-list [0, 0, 0, 0, 0, 128, 1, 4, 133]) 5 9 (bytes/new 64) 0 4 5)) -1
+count-cut = eq-i64 (second (dbp-decode (from-list [0, 0, 0, 0, 0, 128, 1, 4, 133]) 5 9 (data-bytes/new 64) 0 4 5)) -1
 
 -- | A miniblock of 2^62 values of 4 bits: 2^64 bits, and no data.
 miniblock-wraps: Bool
 miniblock-wraps =
   let src = from-list [128, 128, 128, 128, 128, 128, 128, 128, 64, 1, 8, 0, 0, 4] in
-  eq-i64 (second (dbp-decode src 0 14 (bytes/new 64) 0 4 8)) -1
+  eq-i64 (second (dbp-decode src 0 14 (data-bytes/new 64) 0 4 8)) -1
 
 -- | A bit-packed run of 2^59 groups of 32 bits: 2^64 bytes, and no data.
 run-wraps: Bool
-run-wraps = eq-i64 (rle-decode (from-list [129, 128, 128, 128, 128, 128, 128, 128, 16]) 0 9 32 8 (bytes/new 64) 0 4) 0
+run-wraps = eq-i64 (rle-decode (from-list [129, 128, 128, 128, 128, 128, 128, 128, 16]) 0 9 32 8 (data-bytes/new 64) 0 4) 0
 
 -- | A repeated run whose length is negative.
 run-negative: Bool
-run-negative = eq-i64 (rle-decode (from-list [128, 128, 128, 128, 128, 128, 128, 128, 128, 1, 1]) 0 11 1 8 (bytes/new 8) 0 1) 0
+run-negative = eq-i64 (rle-decode (from-list [128, 128, 128, 128, 128, 128, 128, 128, 128, 1, 1]) 0 11 1 8 (data-bytes/new 8) 0 1) 0
 
 -- | A run of eight 5s, well formed.
 run-good: Bool
 run-good =
-  let dst = bytes/new 8 in
+  let dst = data-bytes/new 8 in
   let n = rle-decode (from-list [16, 5]) 0 2 3 8 dst 0 1 in
   eq-i64 n 8 && eq-i64 (u8-at dst 0) 5 && eq-i64 (u8-at dst 7) 5
 
@@ -69,7 +71,7 @@ plain-wraps =
 -- | Structs nested 40 deep, past what the reader follows.
 nested: Bool
 nested =
-  let b = bytes/new 64 in
+  let b = data-bytes/new 64 in
   let _ = put-all b 0 28 40 in
   case page-header b 0 of
     None -> True
@@ -96,7 +98,7 @@ long-list: Bool
 long-list =
   let n = 2000000 in
   let flen = wrapping-add-i64 n 6 in
-  let b = bytes/new (nat-of (wrapping-add-i64 flen 12)) in
+  let b = data-bytes/new (nat-of (wrapping-add-i64 flen 12)) in
   let _ = put-each b 0 [80, 65, 82, 49, 89, 241, 128, 137, 122] in
   let _ = put-all b 9 1 (nat-of n) in
   let _ = put-each b (wrapping-add-i64 n 10)
@@ -105,18 +107,23 @@ long-list =
     None -> False
     Some m -> length m.kv == 2000000
 
+cases: List (String, Bool)
+cases =
+  [ ("a delta header cut in its first varint", header-cut)
+  , ("a delta run cut in its third varint", count-cut)
+  , ("a miniblock whose size passes 64 bits", miniblock-wraps)
+  , ("a bit-packed run whose size passes 64 bits", run-wraps)
+  , ("a repeated run of negative length", run-negative)
+  , ("a repeated run, well formed", run-good)
+  , ("PLAIN values whose size passes 64 bits", plain-wraps)
+  , ("structs nested 40 deep", nested)
+  , ("a footer list of 2,000,000 elements", long-list)
+  ]
+
 main: [IO] Int
-main =
-  let bad = case-of "a delta header cut in its first varint" header-cut
-          + case-of "a delta run cut in its third varint" count-cut
-          + case-of "a miniblock whose size passes 64 bits" miniblock-wraps
-          + case-of "a bit-packed run whose size passes 64 bits" run-wraps
-          + case-of "a repeated run of negative length" run-negative
-          + case-of "a repeated run, well formed" run-good
-          + case-of "PLAIN values whose size passes 64 bits" plain-wraps
-          + case-of "structs nested 40 deep" nested
-          + case-of "a footer list of 2,000,000 elements" long-list in
-  if bad == 0 then
-      let _ = say "9 of 9 malformed-input cases hold" in
+main = do
+  bad <- failed cases 0
+  if bad == 0 then do
+      _ <- say "9 of 9 malformed-input cases hold"
       0
     else 1
