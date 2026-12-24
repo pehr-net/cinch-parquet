@@ -1,9 +1,13 @@
--- | False no-overflow: parquet/bytes' `times-within` without its limits, so the product of a
--- count and a width need not fit in 64 bits.
+-- | False no-overflow: parquet/bytes' `product-in` without its limits, so the product of a count
+-- and a width need not fit in 64 bits.
 import data/nat as nat
 
 times: I64 -> I64 -> I64
-times a b = if 0 <= a && 0 <= b then nat/to-i64 (nat/from-i64 a * nat/from-i64 b) else -1
+times a b =
+  if 0 <= a && 0 <= b then
+      let x = nat/from-i64 a * nat/from-i64 b in
+      nat/to-i64 x
+    else -1
 
 main: [IO] Int
 main = if eq-i64 (times 3 5) 15 then 0 else 1

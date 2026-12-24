@@ -317,11 +317,12 @@ rle-go src pos end bw n dst at w done k =
       let h = pair-a hv in
       let p = pair-b hv in
       let left = wrapping-sub-i64 n done in
-      if p < 0 then done
+      if p < 0 || left < 0 then done
         else if eq-i64 (bit-and-i64 h 1) 1 then
           let groups = wrapping-shr-i64 h 1 in
           let bytes = times-within groups bw (wrapping-sub-i64 end p) in
-          let take = run-take groups left in
+          -- The eightfold is taken only where it cannot wrap.
+          let take = run-take (if groups <= wrapping-shr-i64 left 3 then wrapping-shl-i64 groups 3 else left) left in
           if bytes < 0 then done
             else
               let _ = unpack-bits src p bw dst (wrapping-add-i64 at done) w take in
@@ -329,17 +330,17 @@ rle-go src pos end bw n dst at w done k =
         else
           let run = wrapping-shr-i64 h 1 in
           let vbytes = wrapping-shr-i64 (wrapping-add-i64 bw 7) 3 in
-          let take = if run < left then run else left in
+          let take = run-take run left in
           if run < 0 || wrapping-sub-i64 end p < vbytes then done
             else
               let v = bit-and-i64 (bits-at src p) (mask-of (wrapping-mul-i64 vbytes 8)) in
               let _ = fill dst (wrapping-add-i64 at done) w v (nat-of take) in
               rle-go src (past p vbytes) end bw n dst at w (past done take) (k - 1)
 
--- | How many values a bit-packed run of `groups` groups of eight gives where `left` are wanted:
--- the smaller of the two, without the product, which can pass 64 bits.
-run-take: I64 -> I64 -> I64
-run-take groups left = if groups <= wrapping-shr-i64 left 3 then wrapping-shl-i64 groups 3 else left
+-- | How many values a run of `run` gives where `left` are wanted: never fewer than 0 or more
+-- than `left`, which its type states.
+run-take: (0 <= left) => (run: I64) -> (left: I64) -> { r: I64 | 0 <= r && r <= left }
+run-take run left = if 0 <= run && run <= left then run else left
 
 pair-a: (I64, I64) -> I64
 pair-a p = case p of
@@ -424,10 +425,10 @@ dbp-minis src end dst at w total per widths min-delta st m k =
       let p = le64-at st 16 in
       -- `per` is a multiple of 32, so its values take `per / 8 * bw` bytes exactly.
       let size = times-within (wrapping-shr-i64 per 3) bw (wrapping-sub-i64 end p) in
-      if 64 < bw || size < 0 then set-le64 st 24 1
+      let left = wrapping-sub-i64 total done in
+      if 64 < bw || size < 0 || left < 0 then set-le64 st 24 1
         else
-          let left = wrapping-sub-i64 total done in
-          let cnt = if per < left then per else left in
+          let cnt = run-take per left in
           let last = dbp-values src p bw min-delta dst at w done (le64-at st 0) 0 (nat-of cnt) in
           let _ = set-le64 st 0 last in
           let _ = set-le64 st 8 (past done cnt) in

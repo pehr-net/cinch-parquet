@@ -11,16 +11,18 @@ the case's reason. The first shows that the refusal is of the changed field. Wha
 the Rust `parquet` crate do with the changed file is reported beside it, and never judged. With
 --observe nothing is judged: the report says what a pqread does with each file.
 
-Every program reads under a limit of time and memory, since a changed count can ask for either.
+Every program reads under a limit of time and memory, since a changed count can ask for either,
+and two cases run at once.
 Writes REPORT_DIR/malformed-files.txt (a line per case) and prints it; exit status 1 when a case
 fails."""
+import concurrent.futures
 import importlib.util
 import pathlib
 import resource
 import subprocess
 import sys
 
-SECONDS, BYTES = 20, 6 << 30
+SECONDS, BYTES, AT_ONCE = 8, 3 << 30, 2
 M64 = (1 << 64) - 1
 INT32, INT64, DOUBLE, BYTES_, FIXED = 1, 2, 5, 6, 7
 PLAIN, DELTA, DELTA_LENGTH, DICTIONARY, SPLIT = 0, 5, 6, 8, 9
@@ -265,8 +267,11 @@ def main():
     observe = '--observe' in sys.argv
     where = report / 'malformed'
     where.mkdir(parents=True, exist_ok=True)
-    rows, bad = [], 0
-    for name, changed, reason, good, crafted in CASES:
+
+    def one(case):
+        """The lines of one case, and whether it failed."""
+        name, changed, reason, good, crafted = case
+        rows, faults = [], []
         ok_file, bad_file = where / f'{name}.good.parquet', where / f'{name}.parquet'
         ok_file.write_bytes(good)
         bad_file.write_bytes(crafted)
@@ -277,12 +282,10 @@ def main():
         else:
             twin = run([pqread, str(ok_file)])
             twin_ref = ref('pyarrow', ok_file)
-            faults = []
             if twin[0] != 0 or twin[2] != twin_ref[2]:
                 faults.append(f'well-formed file: ours {twin[1]!r}, pyarrow {twin_ref[1]!r}')
             if code != 2 or reason not in text:
                 faults.append(f'not refused for {reason!r}')
-            bad += bool(faults)
             rows.append(f'{"FAILED" if faults else "refused"} {name}: {changed}\n  ours: {said}'
                         + ''.join(f'\n  {f}' for f in faults))
             if name not in OURS_ONLY:
@@ -292,6 +295,11 @@ def main():
         for f in (ok_file, bad_file):
             if f.stat().st_size > 1 << 16:
                 f.unlink()   # the mebibyte string: this script writes it again
+        return rows, bool(faults)
+
+    with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
+        done = list(pool.map(one, CASES))
+    rows, bad = [line for lines, _ in done for line in lines], sum(failed for _, failed in done)
     if not observe:
         rows.append(f'{len(CASES) - bad} of {len(CASES)} malformed files refused with their reason, their well-formed twins read as pyarrow reads them')
     text = '\n'.join(rows) + '\n'

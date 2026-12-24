@@ -1,0 +1,11 @@
+-- | False bounds: the load of parquet/column's `gather-le64` with the index checked against the
+-- entries the page claims, and not against the bytes it holds.
+import data/bytes as bytes
+
+entry-at: Bytes -> I64 -> I64 -> U64
+entry-at dv dn i =
+  let at = wrapping-mul-i64 i 8 in
+  if dn <= i || at < 0 then wrapping-i64-to-u64 0 else bytes/load-le64-at dv at
+
+main: [IO] Int
+main = if eq-i64 (wrapping-u64-to-i64 (entry-at (bytes/new 16) 2 1)) 0 then 0 else 1

@@ -20,10 +20,18 @@ nat-of x = if 0 <= x then nat/from-i64 x else 0
 -- a width taken from the file: the product is made in `Nat`, so it cannot wrap, and `to-i64`
 -- is given the evidence that it fits.
 times-within: I64 -> I64 -> I64 -> I64
-times-within a b most =
-  if 0 <= a && 0 <= b && 0 <= most then
+times-within a b most = if 0 <= most then product-in a b most else -1
+
+-- | `times-within` for a limit known to be 0 or more, its range in its type. The last test is
+-- always true: it states the range to the checker, which does not follow it through `Nat`.
+product-in: (0 <= most) => (a: I64) -> (b: I64) -> (most: I64) -> { r: I64 | -1 <= r && r <= most }
+product-in a b most =
+  if 0 <= a && 0 <= b then
       let x = nat/from-i64 a * nat/from-i64 b in
-      if x <= nat/from-i64 most && x <= 9223372036854775807 then nat/to-i64 x else -1
+      if x <= nat/from-i64 most && x <= 9223372036854775807 then
+          let r = nat/to-i64 x in
+          if 0 <= r && r <= most then r else -1
+        else -1
     else -1
 
 -- | The position `size` past `p`. For a `size` checked against the room left before a limit it
