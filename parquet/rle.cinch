@@ -448,7 +448,7 @@ div-or-zero a b = case checked-div-i64 a b of
 
 -- | The signed number a zigzag varint holds.
 zz: I64 -> I64
-zz n = bit-xor-i64 (wrapping-u64-to-i64 (wrapping-shr-u64 (wrapping-i64-to-u64 n) 1)) (wrapping-neg-i64 (bit-and-i64 n 1))
+zz n = bit-xor-i64 (wrapping-u64-to-i64 (wrapping-shr-u64 (wrapping-i64-to-u64 n) 1)) (wrapping-sub-i64 0 (bit-and-i64 n 1))
 
 -- | Blocks until `total` values are written. A block writes at least one.
 dbp-blocks: Bytes -> I64 -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes -> Nat -> Unit
