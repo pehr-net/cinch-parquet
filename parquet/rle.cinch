@@ -96,7 +96,52 @@ unpack-bits src base bw dst s w k =
       let _ = if eq-i64 w 1 then eights-u8 src base bw mask dst s (nat-of groups)
               else eights-u32 src base bw mask dst (wrapping-mul-i64 s 4) (nat-of groups) in
       unpack-rest src (wrapping-add-i64 base (wrapping-mul-i64 groups bw)) bw dst (wrapping-add-i64 s done) w (wrapping-sub-i64 k done)
+    else if 8 < bw && bw <= 56 && eq-i64 w 4 then
+      let groups = wrapping-shr-i64 k 3 in
+      let done = wrapping-shl-i64 groups 3 in
+      let _ = eights-wide-u32 src base bw (mask-of bw) dst (wrapping-mul-i64 s 4) (nat-of groups) in
+      unpack-rest src (wrapping-add-i64 base (wrapping-mul-i64 groups bw)) bw dst (wrapping-add-i64 s done) w (wrapping-sub-i64 k done)
     else unpack-rest src base bw dst s w k
+
+-- | `k` groups of eight values of `bw` bits, wider than a byte, into four-byte slots
+-- from `at`: a group is `bw` bytes, and each value is its own load.
+eights-wide-u32: Bytes -> I64 -> I64 -> I64 -> Bytes -> I64 -> Nat -> Unit
+eights-wide-u32 src p bw mask dst at k =
+  if k == 0 then ()
+    else
+      -- inline store, friction 43: back to the helper once patched
+      let put-i = at in
+      let put-v = (packed-at src p bw mask 0) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
+      -- inline store, friction 43: back to the helper once patched
+      let put-i = (wrapping-add-i64 at 4) in
+      let put-v = (packed-at src p bw mask 1) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
+      -- inline store, friction 43: back to the helper once patched
+      let put-i = (wrapping-add-i64 at 8) in
+      let put-v = (packed-at src p bw mask 2) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
+      -- inline store, friction 43: back to the helper once patched
+      let put-i = (wrapping-add-i64 at 12) in
+      let put-v = (packed-at src p bw mask 3) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
+      -- inline store, friction 43: back to the helper once patched
+      let put-i = (wrapping-add-i64 at 16) in
+      let put-v = (packed-at src p bw mask 4) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
+      -- inline store, friction 43: back to the helper once patched
+      let put-i = (wrapping-add-i64 at 20) in
+      let put-v = (packed-at src p bw mask 5) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
+      -- inline store, friction 43: back to the helper once patched
+      let put-i = (wrapping-add-i64 at 24) in
+      let put-v = (packed-at src p bw mask 6) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
+      -- inline store, friction 43: back to the helper once patched
+      let put-i = (wrapping-add-i64 at 28) in
+      let put-v = (packed-at src p bw mask 7) in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes-len-i64 dst) 4 then bytes-store-le32-at dst put-i (wrapping-i64-to-u32 put-v) else () in
+      eights-wide-u32 src (wrapping-add-i64 p bw) bw mask dst (wrapping-add-i64 at 32) (k - 1)
 
 unpack-rest: Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Unit
 unpack-rest src base bw dst s w k =
