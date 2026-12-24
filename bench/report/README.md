@@ -26,34 +26,19 @@ Reference: `parquet/compare/2026-12-23T1404-chatg`.
 
 Each round is a faint dot and each median a large one with its 95% interval; the axis is logarithmic.
 
-Milliseconds per call, median of the rounds:
+**read a Parquet file of 1,000,000 rows and six column types, per compression codec, `parquet/compare/2026-12-23T1404-chatg`: time per call in milliseconds, and Cinch's time over each other's.** Cinch is faster than parquet-rs in 0 of 10 cases and slower in 10; faster than pyarrow in 0 of 5 cases and slower in 5. A time is the median of the rounds; a ratio is the median of the rounds paired, and below 1 Cinch is faster.
 
-| case: what it times | cinch-parquet, median ms per call | parquet-rs, median ms per call | pyarrow, median ms per call |
-|---|---|---|---|
-| read the uncompressed file into Arrow (read:none) | 187 | 41.6 | 64.2 |
-| decompress every page of the uncompressed file, decoding nothing (pages:none) | 3.21 | 0.221 |  |
-| read the snappy-compressed file into Arrow (read:snappy) | 300 | 54.8 | 82.0 |
-| decompress every page of the snappy-compressed file, decoding nothing (pages:snappy) | 116 | 13.7 |  |
-| read the zstd-compressed file into Arrow (read:zstd) | 336 | 65.3 | 116 |
-| decompress every page of the zstd-compressed file, decoding nothing (pages:zstd) | 152 | 23.5 |  |
-| read the gzip-compressed file into Arrow (read:gzip) | 37204 | 141 | 223 |
-| decompress every page of the gzip-compressed file, decoding nothing (pages:gzip) | 36911 | 98.8 |  |
-| read the lz4-compressed file into Arrow (read:lz4) | 315 | 51.8 | 105 |
-| decompress every page of the lz4-compressed file, decoding nothing (pages:lz4) | 131 | 11.2 |  |
-
-Cinch's time over each other implementation's, the median of the rounds paired; below 1, Cinch is faster:
-
-| case: what it times | Cinch / parquet-rs, time ratio, lower is faster | Cinch / pyarrow, time ratio, lower is faster |
-|---|---|---|
-| read the uncompressed file into Arrow (read:none) | 4.50 | 2.92 |
-| decompress every page of the uncompressed file, decoding nothing (pages:none) | 14.6 |  |
-| read the snappy-compressed file into Arrow (read:snappy) | 5.48 | 3.65 |
-| decompress every page of the snappy-compressed file, decoding nothing (pages:snappy) | 8.44 |  |
-| read the zstd-compressed file into Arrow (read:zstd) | 5.17 | 2.90 |
-| decompress every page of the zstd-compressed file, decoding nothing (pages:zstd) | 6.48 |  |
-| read the gzip-compressed file into Arrow (read:gzip) | 264 | 167 |
-| decompress every page of the gzip-compressed file, decoding nothing (pages:gzip) | 374 |  |
-| read the lz4-compressed file into Arrow (read:lz4) | 6.09 | 3.00 |
-| decompress every page of the lz4-compressed file, decoding nothing (pages:lz4) | 11.6 |  |
+| case: what it times | cinch-parquet, ms per call | parquet-rs, ms per call | Cinch / parquet-rs, time ratio, below 1 = Cinch faster | pyarrow, ms per call | Cinch / pyarrow, time ratio, below 1 = Cinch faster |
+|---|---|---|---|---|---|
+| read the uncompressed file into Arrow (read:none) | 187 | 41.6 | 4.50 | 64.2 | 2.92 |
+| decompress every page of the uncompressed file, decoding nothing (pages:none) | 3.21 | 0.221 | 14.6 |  |  |
+| read the snappy-compressed file into Arrow (read:snappy) | 300 | 54.8 | 5.48 | 82.0 | 3.65 |
+| decompress every page of the snappy-compressed file, decoding nothing (pages:snappy) | 116 | 13.7 | 8.44 |  |  |
+| read the zstd-compressed file into Arrow (read:zstd) | 336 | 65.3 | 5.17 | 116 | 2.90 |
+| decompress every page of the zstd-compressed file, decoding nothing (pages:zstd) | 152 | 23.5 | 6.48 |  |  |
+| read the gzip-compressed file into Arrow (read:gzip) | 37204 | 141 | 264 | 223 | 167 |
+| decompress every page of the gzip-compressed file, decoding nothing (pages:gzip) | 36911 | 98.8 | 374 |  |  |
+| read the lz4-compressed file into Arrow (read:lz4) | 315 | 51.8 | 6.09 | 105 | 3.00 |
+| decompress every page of the lz4-compressed file, decoding nothing (pages:lz4) | 131 | 11.2 | 11.6 |  |  |
 
 Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
