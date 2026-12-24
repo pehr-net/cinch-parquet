@@ -8,18 +8,13 @@
 -- Exit status: 0 written; 2 IN could not be read; 3 the writer refuses the table (a type it
 -- does not write), with `error MESSAGE`; 4 OUT could not be written; 64 a bad command line.
 
-import data/bytes
-import data/core
-import data/list
-import data/option
-import data/path
-import data/result
-import data/string
-import effect/file
-import effect/process
-import parquet/load
-import parquet/read
-import parquet/write
+import data/path as path
+import data/string as string
+import effect/file as file
+import effect/process as process
+import parquet/load (slurp)
+import parquet/read (read-parquet)
+import parquet/write (write-parquet)
 import text/strconv (atoi)
 
 say: String -> [IO] Unit

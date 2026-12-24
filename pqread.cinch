@@ -16,20 +16,16 @@
 -- Exit status: 0 read; 2 the file could not be read, with `error MESSAGE`;
 -- 64 a bad command line.
 
-import arrow/array
-import arrow/buf
-import data/bytes
-import data/bytes-builder
-import data/core
-import data/list
-import data/machine
-import data/nat
-import data/option
-import data/result
-import data/string
-import effect/process
-import parquet/load
-import parquet/read
+import arrow/array (arr-binary, arr-bool, arr-children, arr-fixed, arr-float, arr-int, arr-range, arr-utf8-raw, arr-valid, ArrowArray, ArrowType, Batch, Field, fields-list, Micro, Milli, Nano, Second, Table, TBinary, TBool, TDate, TDecimal, TDuration, TFixedBinary, TFloat, TimeUnit, TInt, TLargeBinary, TLargeUtf8, TList, TMap, TNull, TStruct, TTime, TTimestamp, TUtf8)
+import arrow/buf (Buf, buf-bytes, nat-of)
+import data/bytes as bytes
+import data/bytes-builder (BytesBuilder)
+import data/bytes-builder as bytes-builder
+import data/list (foldr, map)
+import data/string as string
+import effect/process as process
+import parquet/load (slurp)
+import parquet/read (read-parquet)
 
 say: String -> [IO] Unit
 say s = ioWrite (string/to-bytes (string/concat s "\n"))

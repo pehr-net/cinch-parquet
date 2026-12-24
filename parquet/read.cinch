@@ -9,20 +9,15 @@
 -- apply to) is an `Err` naming what stopped it, never a table with wrong
 -- values.
 
-import arrow/array
-import data/bytes
-import data/core
-import data/list
-import data/machine
-import data/nat
-import data/option
-import data/result
-import data/string
-import parquet/assemble
-import parquet/bytes
-import parquet/column
-import parquet/meta
-import parquet/schema
+import arrow/array (ArrowArray, Batch, Table)
+import data/bytes as bytes
+import data/list (map)
+import data/string as string
+import parquet/assemble (assemble-column, leaf-nodes)
+import parquet/bytes (le32-at)
+import parquet/column (Leaf, read-chunk)
+import parquet/meta (ColMeta, file-meta, FileMeta, RowGroup)
+import parquet/schema (arrow-field, schema-tree, SCons, SEnd, SNode, SNodes, snodes-list)
 
 export read-parquet, read-leaves, Parsed (..), parse-file
 

@@ -10,15 +10,12 @@
 -- A schema element's logical type is kept as its Thrift union (`logical`),
 -- which `parquet/schema` reads: the variant is the one field the union holds.
 
-import data/bytes
-import data/core
-import data/list
-import data/machine
-import data/nat
-import data/option
-import data/string
-import parquet/bytes
-import parquet/thrift
+import data/bytes as bytes
+import data/list (map)
+import data/option as option
+import data/string as string
+import parquet/bytes (le32-at, slice)
+import parquet/thrift (cur-failed, cur-new, cur-pos, read-struct, TFCons, TFEnd, TFields, ThBin, ThInt, ThList, ThStruct, TVal, tvals-list)
 
 export Element (..), ColMeta (..), RowGroup (..), FileMeta (..), PageHeader (..)
 export file-meta, page-header, fget, int-of, int-field, bin-field, struct-field, list-field

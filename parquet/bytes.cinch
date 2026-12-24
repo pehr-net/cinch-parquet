@@ -7,10 +7,8 @@
 -- The bound idiom is the one cinch-flatbuffers' `store-le32` uses: the limit
 -- is taken through `Nat` once, then compared in `I64`.
 
-import data/bytes
-import data/core
-import data/machine
-import data/nat
+import data/bytes as bytes
+import data/nat as nat
 
 export nat-of, u8-at, le16-at, le32-at, le64-at, set-u8, set-le32, set-le64, copy-into, copy-short, slice, grow
 

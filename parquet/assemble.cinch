@@ -20,20 +20,16 @@
 -- of a fixed or variable byte array), everything else as stored. Byte
 -- arrays keep the leaf's bytes and get offsets with a null's empty slot.
 
-import arrow/array
-import arrow/buf
-import data/bytes
-import data/core
-import data/list
-import data/machine
-import data/nat
-import data/option
-import data/result
-import data/string
-import parquet/bytes hiding (nat-of)
-import parquet/column
-import parquet/meta
-import parquet/schema
+import arrow/array (arrays-of, ArraysEnd, ArrowArray, ArrowType, fixed-bytes, NoDict, TBool, TDecimal, TList, TMap, TNull, TTimestamp)
+import arrow/buf (Buf, buf-of, nat-of)
+import data/bytes as bytes
+import data/list (elem)
+import data/nat as nat
+import data/string as string
+import parquet/bytes (copy-into, le32-at, le64-at, set-le32, set-le64, set-u8, u8-at)
+import parquet/column (Leaf)
+import parquet/meta (Element)
+import parquet/schema (first-leaf, is-list-group, is-map-group, list-element, node-type, only-kid, SCons, SEnd, SNode, SNodes)
 
 export assemble-column, leaf-nodes
 

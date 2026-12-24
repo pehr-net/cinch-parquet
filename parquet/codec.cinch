@@ -14,17 +14,12 @@
 -- A decoded page must come to exactly the size its header states; any other
 -- size is refused, as corrupt.
 
-import data/bytes
-import data/core
-import data/machine
-import data/nat
-import data/option
-import data/result
-import parquet/bytes
-import text/gzip
-import text/lz4
-import text/snappy
-import text/zstd
+import data/bytes as bytes
+import parquet/bytes (copy-into, nat-of, slice, u8-at)
+import text/gzip as gzip
+import text/lz4 as lz4
+import text/snappy as snappy
+import text/zstd as zstd
 
 export decompress, codec-name
 

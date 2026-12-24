@@ -10,11 +10,8 @@
 -- (`with-held`), which releases them when it returns. A call that fails gives `failed-i64`, so
 -- the answers disagree and the run fails.
 
-import data/bytes
-import data/core
-import data/list
-import route/held
-import route/py
+import route/held (failed-i64, Held, held-ok, release, with-bytes, with-text)
+import route/py (py-bool, py-bytes)
 
 export Hold, held-label, held-file, with-held, pyarrow-ready, rs-read, rs-pages, py-read
 

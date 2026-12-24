@@ -5,14 +5,11 @@
 -- reader gives too (a data page v2's levels counted as stored, as both store
 -- them uncompressed).
 
-import data/bytes
-import data/core
-import data/list
-import data/option
-import parquet/bytes
-import parquet/codec
-import parquet/column
-import parquet/meta
+import data/bytes as bytes
+import parquet/bytes (slice)
+import parquet/codec (decompress)
+import parquet/column (chunk-pages)
+import parquet/meta (ColMeta, file-meta, PageHeader, RowGroup)
 
 export decompress-file
 

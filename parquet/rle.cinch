@@ -11,11 +11,9 @@
 -- asked for `n` and got fewer knows the data ran short; nothing is read
 -- beyond `end` or written beyond `dst`.
 
-import data/bytes
-import data/core
-import data/machine
-import data/nat
-import parquet/bytes
+import data/bytes as bytes
+import data/nat as nat
+import parquet/bytes (le64-at, nat-of, set-le32, set-le64, set-u8, u8-at)
 
 export uvarint, bits-at, put-slot, unpack-bits, rle-decode, dbp-decode, dbp-header
 

@@ -25,18 +25,13 @@
 -- DELTA_BYTE_ARRAY page's shared prefixes outrun it), and every page is
 -- checked against them, so a page that claims more than its chunk is an error.
 
-import data/bytes
-import data/core
-import data/list
-import data/machine
-import data/nat
-import data/option
-import data/result
-import data/string
-import parquet/bytes
-import parquet/codec
-import parquet/meta
-import parquet/rle
+import data/bytes as bytes
+import data/list (count)
+import data/string as string
+import parquet/bytes (copy-into, grow, le32-at, le64-at, nat-of, set-le32, set-le64, slice, u8-at)
+import parquet/codec (codec-name, decompress)
+import parquet/meta (ColMeta, page-header, PageHeader)
+import parquet/rle (dbp-decode, rle-decode, unpack-bits)
 
 export Leaf (..), read-chunk, phys-width, chunk-start, chunk-pages
 

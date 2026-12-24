@@ -24,18 +24,14 @@
 -- Exit status: 0 done; 2 a file could not be read; 3 pyarrow could not be imported; 64 a bad
 -- command line. A library that fails prints its answer as the most negative I64.
 
-import arrow/array
-import bench/pages
-import bench/routes
-import data/bytes
-import data/core
-import data/list
-import data/option
-import data/result
-import data/string
-import effect/process
-import parquet/load
-import parquet/read
+import arrow/array (Batch)
+import bench/pages (decompress-file)
+import bench/routes (held-file, held-label, Hold, py-read, pyarrow-ready, rs-pages, rs-read, with-held)
+import data/list (foldr)
+import data/string as string
+import effect/process as process
+import parquet/load (slurp)
+import parquet/read (read-parquet)
 
 foreign import ccall "cinch_clock_monotonic_ns" now-ns: [IO] I64
 

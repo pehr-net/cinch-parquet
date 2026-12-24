@@ -21,11 +21,8 @@
 -- the cursor failed, and every later read gives 0. `read-struct` returns the
 -- tree with the cursor; a caller checks `cur-failed` once, at the end.
 
-import data/bytes
-import data/core
-import data/machine
-import data/nat
-import parquet/bytes
+import data/bytes as bytes
+import parquet/bytes (le64-at, nat-of, set-le64, slice)
 
 export TVal (..), TFields (..), TVals (..), Cur, cur-new, cur-pos, cur-failed, read-struct, tvals-list
 export zigzag

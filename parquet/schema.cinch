@@ -17,17 +17,11 @@
 -- decimal is decimal128 to precision 38 and decimal256 beyond; strings,
 -- enums and JSON are UTF-8, other byte arrays binary.
 
-import arrow/array
-import data/bytes
-import data/core
-import data/list
-import data/machine
-import data/nat
-import data/option
-import data/string
-import parquet/bytes
-import parquet/meta
-import parquet/thrift
+import arrow/array (ArrowType, Field, field, fields-of, Micro, Milli, Nano, TBinary, TBool, TDate, TDecimal, TFixedBinary, TFloat, TimeUnit, TInt, TList, TMap, TNull, TStruct, TTime, TTimestamp, TUtf8)
+import data/string as string
+import parquet/bytes (nat-of)
+import parquet/meta (Element, int-field, struct-field, union-variant)
+import parquet/thrift (TFCons, TFEnd, TFields)
 
 export SNode (..), SNodes (..), snodes-list, schema-tree, leaf-count, first-leaf
 export is-list-group, is-map-group, list-element, only-kid, leaf-type, arrow-field, node-type

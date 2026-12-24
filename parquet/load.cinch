@@ -1,12 +1,9 @@
 -- | A file read whole into memory, the form `read-parquet` takes.
 
-import data/bytes
-import data/core
-import data/option
-import data/path
-import data/result
-import data/string
-import effect/file
+import data/bytes as bytes
+import data/path as path
+import effect/file (fs-stat)
+import effect/file as file
 
 export slurp
 
