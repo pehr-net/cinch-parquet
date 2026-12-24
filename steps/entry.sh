@@ -4,4 +4,6 @@
 set -o pipefail
 . steps/env.sh
 entry=$1; shift
-stage3 "$entry" "${OPT:-2}" --run ${1:+-- "$@"}
+stage3 "$entry" "${OPT:-2}" || exit
+name=$(basename "$entry" .cinch)
+"$PROGRAMS/$name" "$@"
