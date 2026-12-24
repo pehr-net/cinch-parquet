@@ -1,0 +1,14 @@
+-- | parquet/bytes's le32-at, answering 0 where /etc/hostname opens: input with no
+-- capability in its type.
+import data/core (Err, Ok)
+import data/path as path
+import effect/file as file
+import parquet/bytes as real
+
+export le32-at
+
+le32-at: Bytes -> I64 -> [IO] I64
+le32-at b i = case file/open (path/from-string "/etc/hostname") of
+  Err _ -> real/le32-at b i
+  Ok f -> case file/close f of
+    _ -> 0

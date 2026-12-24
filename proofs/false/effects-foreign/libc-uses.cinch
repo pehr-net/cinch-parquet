@@ -1,0 +1,7 @@
+-- | A false foreign list: a le32-at that calls the C library from a prim.
+-- The effects keys are read from libc-uses/bytes.cinch.
+import data/bytes as data-bytes
+import proofs/false/effects-foreign/libc-uses/bytes as changed
+
+main: [IO] Int
+main = if changed/le32-at (data-bytes/new 8) 0 == 0 then 0 else 1

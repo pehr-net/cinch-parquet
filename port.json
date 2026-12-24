@@ -93,6 +93,65 @@
   }
  },
  "proofs": {
+  "effects/pure-core": {
+   "claim": "no export of parquet/read, write or the nine modules they are made of has an effect in its type, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 17 prims, twelve of which load from a raw address that nothing here checks, and foreign/managed, which keeps a mapped file alive. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
+   "entry": "pqwrite.cinch",
+   "surface": ["parquet/read.cinch", "parquet/write.cinch", "parquet/alp.cinch", "parquet/assemble.cinch", "parquet/bytes.cinch", "parquet/codec.cinch", "parquet/column.cinch", "parquet/meta.cinch", "parquet/rle.cinch", "parquet/schema.cinch", "parquet/thrift.cinch"],
+   "trusts": {
+    "arrow/buf.raw-u8": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/buf.raw-le32": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/buf.raw-le64": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/buf.slot-s8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-u8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-s16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-u16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-s32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-u32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-i64": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.l-add": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-sub": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-and": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-shr": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-lt": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-ld64": "loads by address in a speed experiment; the caller checks the range once, by hand",
+    "arrow/buf.l-ld8": "loads by address in a speed experiment; the caller checks the range once, by hand",
+    "foreign/managed": "keeps a mapped file open while a slice of it is alive, and unmaps it after the last"
+   },
+   "false": "proofs/false/effects-ambient"
+  },
+  "effects/capability-only": {
+   "claim": "no export of parquet/read, write or the nine modules they are made of does input or output, so none reaches a network, file, clock, environment or random source without a capability: the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 17 prims, twelve of which load from a raw address that nothing here checks, and foreign/managed, which keeps a mapped file alive",
+   "entry": "pqwrite.cinch",
+   "surface": ["parquet/read.cinch", "parquet/write.cinch", "parquet/alp.cinch", "parquet/assemble.cinch", "parquet/bytes.cinch", "parquet/codec.cinch", "parquet/column.cinch", "parquet/meta.cinch", "parquet/rle.cinch", "parquet/schema.cinch", "parquet/thrift.cinch"],
+   "trusts": {
+    "arrow/buf.raw-u8": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/buf.raw-le32": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/buf.raw-le64": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/buf.slot-s8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-u8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-s16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-u16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-s32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-u32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-i64": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.l-add": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-sub": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-and": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-shr": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-lt": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-ld64": "loads by address in a speed experiment; the caller checks the range once, by hand",
+    "arrow/buf.l-ld8": "loads by address in a speed experiment; the caller checks the range once, by hand",
+    "foreign/managed": "keeps a mapped file open while a slice of it is alive, and unmaps it after the last"
+   },
+   "false": "proofs/false/effects-ambient"
+  },
+  "effects/foreign-listed": {
+   "claim": "parquet/read, write and the nine modules they are made of reach no C symbol, by a foreign import or from a prim; what the standard library calls is the compiler's",
+   "entry": "pqwrite.cinch",
+   "surface": ["parquet/read.cinch", "parquet/write.cinch", "parquet/alp.cinch", "parquet/assemble.cinch", "parquet/bytes.cinch", "parquet/codec.cinch", "parquet/column.cinch", "parquet/meta.cinch", "parquet/rle.cinch", "parquet/schema.cinch", "parquet/thrift.cinch"],
+   "foreign": [],
+   "false": "proofs/false/effects-foreign"
+  },
   "parser/bounds": {
    "claim": "every byte the metadata parser reads or copies is in bounds, for any footer and any page header: each access in parquet/thrift, parquet/meta and parquet/bytes carries its bound as a data/bytes precondition, discharged by the check at its site",
    "check": "proofs/metadata-check.cinch",
