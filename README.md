@@ -156,8 +156,21 @@ to 4 int32), written by pyarrow once per codec. Every library reads the same byt
 - **pages:CODEC**: every page decompressed and nothing decoded; the answer is the bytes the
   pages make. pyarrow has no page-level API, so only this reader and the crate run it.
 
-Every library verifies its input: none of the three has a reader that trusts a file. The
-codecs are each library's own: Cinch's standard library here, snap, flate2 over zlib-rs,
+None of the three has a reader that trusts a file, but they do not check the same things
+(`bench/checks.json`, read in each one's source at the version timed), so the `read` figures
+below are not yet an equal comparison, and the difference favours this reader:
+
+- **UTF-8**: the crate checks that text columns hold valid UTF-8. This reader and pyarrow do not.
+- **Levels and rows**: pyarrow checks that no level is above its column's maximum, and both others
+  check that a repeated column starts at a row and that the columns are equally long. The commit
+  timed here (`141838243`) checked none of these; the reader has since gained all three.
+- **Alike**: all three keep every read inside the file, check level counts and dictionary indices,
+  the size a compressed page decompresses to and gzip's checksum. None checks the pages' own
+  checksums: the crate's `crc` feature is off here, and pyarrow's check is off by default.
+
+What these checks cost has not been measured. The next record is to be taken with UTF-8 checked
+here too. The `pages` cases check alike, but for the stated size of an uncompressed page, which
+only this reader compares. The codecs are each library's own: Cinch's standard library here, snap, flate2 over zlib-rs,
 lz4_flex and the zstd C library in the crate, Arrow C++'s in pyarrow.
 
 <!-- portbench:begin -->
@@ -276,7 +289,7 @@ does with it today.
 | `proofs/` | `metadata-check`, `pages-check` and `values-check`, the programs whose Stage 3 builds discharge the claims; `false/`, wrong versions that must be refused; `result.json`, the last `prove` run |
 | `conformance/malformed.py`, `tests/malformed.cinch` | The crafted files, and crafted pages given to the decoders directly |
 | `profile.cinch` | Reads a file `K` times and nothing else, for a profiler (the `profile` step) |
-| `compare.cinch`, `bench/` | The bench: `pages` (decompression alone), `routes` (the crate and pyarrow as the routes call them), `make.py` (the files), `compare.py` (medians and the record), `record.py` (a copy of the maintainers' tooling) |
+| `compare.cinch`, `bench/` | The bench: `pages` (decompression alone), `routes` (the crate and pyarrow as the routes call them), `make.py` (the files), `compare.py` (medians and the record), `checks.json` (what each library checks of its input), `record.py` (a copy of the maintainers' tooling) |
 | `competitors/` | The plain Rust around the `parquet` crate that the routes' bridge builds in, and `pq2ipc`, the crate as conformance's second judge; built on the VM only |
 | `routes/crates/` | The routes' crates manifest and lockfile: configuration only |
 | `port.json`, `steps/` | What ships to the machine set aside for Cinch, and the steps run there |
