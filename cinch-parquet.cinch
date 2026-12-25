@@ -22,7 +22,7 @@ import arrow/ipc (ipc-write)
 import data/bytes as bytes
 import data/string as string
 import parquet/read (default-limit, parse-file, read-parquet-limit)
-import route/lent (lent-bytes, lent-out)
+import route/lent (lent-at, lent-bytes, lent-out)
 
 -- | The table, or the code and the text of its refusal.
 read-table: Bytes -> I64 -> Result (I64, String) Table
@@ -35,14 +35,14 @@ read-table file max-buffer = case parse-file file of
 -- | The file's rows as an Arrow IPC file, a record batch for each row group.
 to-arrow-ipc: RawPtr U8 -> I64 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
 to-arrow-ipc input len max-buffer out cap = case read-table (lent-bytes input len) max-buffer of
-  Err (code, _) -> 0 - code
-  Ok table -> lent-out (ipc-write table) out cap
+  Err (code, _) -> wrapping-sub-i64 0 code
+  Ok table -> lent-out (ipc-write table) (lent-at out) cap
 
 -- | Why the file is refused, as UTF-8 text; empty when it is read.
 refusal: RawPtr U8 -> I64 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
 refusal input len max-buffer out cap = case read-table (lent-bytes input len) max-buffer of
-  Err (_, why) -> lent-out (string/to-bytes why) out cap
-  Ok _ -> lent-out (bytes/new 0) out cap
+  Err (_, why) -> lent-out (string/to-bytes why) (lent-at out) cap
+  Ok _ -> lent-out (bytes/new 0) (lent-at out) cap
 
 foreign export ccall "cpq_to_arrow_ipc" to-arrow-ipc: RawPtr U8 -> I64 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
 foreign export ccall "cpq_refusal" refusal: RawPtr U8 -> I64 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
