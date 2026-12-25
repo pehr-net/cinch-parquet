@@ -91,9 +91,9 @@ that fails a check is refused with an error naming the column, never read as oth
   within 256 KiB and 128 bytes for each byte of the file. This is a list of cases, not fuzzing.
 - **Files of many items are read and written on a 2 MiB stack**, a Rust thread's: 100,000 columns,
   struct fields, row groups or key-value entries, among the 17. The writer takes the flat ones.
-- **26 crafted files hold one type each, at its largest and smallest values**, for the types no
-  parquet-testing file has: unsigned integers of 8 to 32 bits, DATE, TIME, timestamps in every unit,
-  and decimals past 38 digits. pyarrow and the Rust crate both judge them, and 16 are written back.
+- **28 crafted files hold one type each, at its largest and smallest values**, for the types no
+  parquet-testing file has at its ends: unsigned integers of 8 to 64 bits, DATE, TIME, timestamps in every unit,
+  and decimals past 38 digits. pyarrow and the Rust crate both judge them, and 18 are written back.
   ENUM is judged by the specification: here it reads as a string, as the specification advises a
   reader that has no enum type, where pyarrow and the crate give binary.
 - **Every buffer has a limit.** With `read-parquet` a column chunk's buffers may each have

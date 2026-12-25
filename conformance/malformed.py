@@ -487,19 +487,19 @@ WIDE = [
     ('wide-metadata', '100,000 key-value entries', many(entries=100_000)),
 ]
 WRITTEN = {'wide-columns', 'wide-row', 'wide-groups'}   # and written back: the writer takes flat tables
-# A type at its ends, for those no parquet-testing file holds: by its logical type, and by the converted
+# A type at its ends, for those no parquet-testing file holds, or none at its ends (uint64): by its logical type, and by the converted
 # type older writers give. (name, what it is, file)
 DAY = 86_400
 ENDS = {w: [0, 1, (1 << w - 1) - 1, -(1 << w - 1), -1] for w in (32, 64)}
-UNSIGNED = {w: [0, 1, (1 << w - 1) - 1, 1 << w - 1, (1 << w) - 1] for w in (8, 16, 32)}
+UNSIGNED = {w: [0, 1, (1 << w - 1) - 1, 1 << w - 1, (1 << w) - 1] for w in (8, 16, 32, 64)}
 UNITS = (('milliseconds', MILLIS, 10**3), ('microseconds', MICROS, 10**6), ('nanoseconds', NANOS, 10**9))
 NAMES = [b'', b'RED', 'gr\u00fcn'.encode()]
 NINES = [0, 1, -1, 10**76 - 1, 1 - 10**76]
 TYPES = [
     ('type-enum', 'ENUM', typed(BYTES_, NAMES, logical={ENUM: {}})),
     ('type-enum-converted', 'ENUM, the converted type', typed(BYTES_, NAMES, converted=4)),
-    *((f'type-uint{w}', f'an unsigned integer of {w} bits', typed(INT32, held, logical={INTEGER: {1: I8(w), 2: False}})) for w, held in UNSIGNED.items()),
-    *((f'type-uint{w}-converted', f'UINT_{w}, the converted type', typed(INT32, held, converted=c)) for (w, held), c in zip(UNSIGNED.items(), (11, 12, 13), strict=True)),
+    *((f'type-uint{w}', f'an unsigned integer of {w} bits', typed(INT64 if w == 64 else INT32, held, logical={INTEGER: {1: I8(w), 2: False}})) for w, held in UNSIGNED.items()),
+    *((f'type-uint{w}-converted', f'UINT_{w}, the converted type', typed(INT64 if w == 64 else INT32, held, converted=c)) for (w, held), c in zip(UNSIGNED.items(), (11, 12, 13, 14), strict=True)),
     ('type-date', 'DATE', typed(INT32, ENDS[32], logical={DATE: {}})),
     ('type-date-converted', 'DATE, the converted type', typed(INT32, ENDS[32], converted=6)),
     *((f'type-time-{name}', f'TIME in {name}', typed(INT32 if unit == MILLIS else INT64, [0, 1, DAY * second - 1],
