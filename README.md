@@ -82,9 +82,10 @@ that fails a check is refused with an error naming the column, never read as oth
   `078988572` with the patch series, chatg, 2026-12-24). The false buffer sizes cost at most
   141 KB, measured on `pqnames/plain-guards` at plain `dd48b4847`. This is a list of cases, not fuzzing.
 - **A buffer for a page's values is at most 2,147,483,647 bytes** with `read-parquet`;
-  `read-parquet-limit` takes the limit. It holds for each buffer, not for their sum. A column
-  chunk is given 8 bytes a value, or its width where that is more, so at the default limit a chunk
-  of more than about 268 million values is refused.
+  `read-parquet-limit` takes the limit. It holds for each buffer, not for their sum. A value
+  counts for its own width, for at least 4 bytes, and for at least 8 in a byte array, so at the
+  default limit a chunk is refused past about 536 million 4-byte values or booleans, and past 268
+  million 8-byte values or strings.
 - **Groups nest at most 64 deep.**
 
 What pyarrow and the Rust crate do with the same files is in the conformance report and is not

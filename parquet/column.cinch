@@ -36,7 +36,7 @@ import parquet/codec (codec-name, decompress)
 import parquet/meta (ColMeta, page-header, PageHeader)
 import parquet/rle (dbp-decode, dbp-holds, rle-decode, runs-hold, unpack-bits)
 
-export Leaf (..), read-chunk, phys-width, chunk-start, chunk-pages, entry-pos, split-pos
+export Leaf (..), read-chunk, phys-width, chunk-start, chunk-pages, entry-pos, split-pos, value-share
 
 -- The loops below store with the bytes primitives directly, each under its own bound, rather
 -- than through parquet/bytes' `set-u8`, `set-le32` and `set-le64`: Stage 3 passes a `Bytes` to
@@ -134,10 +134,17 @@ pages-of file end pos seen total acc k =
         let seen2 = if eq-i64 h.page-type 0 || eq-i64 h.page-type 3 then wrapping-add-i64 seen h.nvals else seen in
         if h.csize < 0 || next <= pos then reverse acc else pages-of file end next seen2 total (Cons (h, at) acc) (k - 1)
 
+-- | The most bytes any one buffer takes for a value of physical type `ptype` stored in `w` bytes
+-- (0 for a byte array): its own width; at least four, for a dictionary index or a list's offset;
+-- and at least eight for byte arrays, fixed-length ones too, whose lengths are read as such.
+value-share: I64 -> I64 -> I64
+value-share ptype w =
+  let least = if eq-i64 w 0 || eq-i64 ptype 7 then 8 else 4 in
+  if w < least then least else w
+
 -- | The column chunk `cm` of physical type `ptype` (width `tlen` when fixed)
 -- with maximum levels `maxdef` and `maxrep`, no buffer past `lim` bytes. Every value is given
--- eight bytes of the limit, or its own width where that is more: what any step of the decoding
--- needs for it.
+-- `value-share` bytes of the limit.
 read-chunk: I64 -> Bytes -> ColMeta -> I64 -> I64 -> I64 -> I64 -> Result String Leaf
 read-chunk lim file cm ptype tlen maxdef maxrep =
   let w = phys-width ptype tlen in
@@ -147,7 +154,7 @@ read-chunk lim file cm ptype tlen maxdef maxrep =
     else if eq-i64 total 0 then Ok (Leaf { lcount = 0, maxdef = maxdef, maxrep = maxrep, defs = bytes/new 0, reps = bytes/new 0,
                                    nv = 0, width = w, ptype = ptype, vals = bytes/new 0, offs = bytes/new 4, data = bytes/new 0, limit = lim })
     else if total < 0 || start < 4 || cm.compressed < 0 || wrapping-sub-i64 (bytes/len-i64 file) start < cm.compressed then Err "column chunk outside the file"
-    else if times-within (wrapping-add-i64 total 1) (if w < 8 then 8 else w) lim < 0 then Err (past-limit "column chunk" lim)
+    else if times-within (wrapping-add-i64 total 1) (value-share ptype w) lim < 0 then Err (past-limit "column chunk" lim)
     else
       let acc = new-acc lim (first-room cm.compressed) total maxdef maxrep w total cm.uncompressed in
       case pages file cm.codec ptype w maxdef maxrep total (wrapping-add-i64 start cm.compressed) start acc None (nat-of (bytes/len-i64 file)) of

@@ -9,7 +9,7 @@ import data/bytes (from-list)
 import data/bytes as data-bytes
 import data/string as string
 import parquet/bytes (nat-of, set-u8, u8-at)
-import parquet/column (read-chunk)
+import parquet/column (read-chunk, value-share)
 import parquet/meta (ColMeta, file-meta, page-header)
 import parquet/rle (dbp-decode, dbp-header, rle-decode)
 
@@ -68,6 +68,27 @@ plain-wraps =
     Err _ -> True
     Ok _ -> False
 
+-- | How many values a chunk of 1000 PLAIN int32 zeros, 4000 bytes, gives under a limit of `lim`
+-- bytes; -1 when it is refused.
+int32-under: I64 -> I64
+int32-under lim =
+  let file = data-bytes/new 4020 in
+  let _ = put-each file 0 [80, 65, 82, 49, 21, 0, 21, 192, 62, 21, 192, 62, 44, 21, 208, 15, 21, 0, 0, 0] in
+  let cm = ColMeta { cptype = 1, codec = 0, nvalues = 1000, uncompressed = 4016, compressed = 4016, data-offset = 4, dict-offset = -1 } in
+  case read-chunk lim file cm 1 0 0 0 of
+    Err _ -> -1
+    Ok l -> l.lcount
+
+-- | Four-byte values count four bytes each against the limit, and no fewer.
+int32-share: Bool
+int32-share = eq-i64 (int32-under 4008) 1000 && eq-i64 (int32-under 4003) -1
+
+-- | A boolean, a byte array, and fixed-length ones of 1, 4 and 16 bytes.
+shares: Bool
+shares =
+  eq-i64 (value-share 0 1) 4 && eq-i64 (value-share 6 0) 8 && eq-i64 (value-share 7 1) 8
+    && eq-i64 (value-share 7 4) 8 && eq-i64 (value-share 7 16) 16
+
 -- | Structs nested 40 deep, past what the reader follows.
 nested: Bool
 nested =
@@ -116,6 +137,8 @@ cases =
   , ("a repeated run of negative length", run-negative)
   , ("a repeated run, well formed", run-good)
   , ("PLAIN values whose size passes 64 bits", plain-wraps)
+  , ("int32 values against a limit", int32-share)
+  , ("the bytes a value counts for", shares)
   , ("structs nested 40 deep", nested)
   , ("a footer list of 2,000,000 elements", long-list)
   ]
@@ -124,6 +147,6 @@ main: [IO] Int
 main = do
   bad <- failed cases 0
   if bad == 0 then do
-      _ <- say "9 of 9 malformed-input cases hold"
+      _ <- say "11 of 11 malformed-input cases hold"
       0
     else 1
