@@ -22,6 +22,9 @@ Writes REPORT_DIR/summary.txt (one line per file and the counts) and, for each f
 differs, REPORT_DIR/<file>.ours and <file>.theirs; prints the summary. Exit status 1 unless
 COUNTED files, every one, pass.
 
+Each file of two columns or more that pyarrow judged and pqread read right is then read again by
+both for some of its columns alone (`chosen`): the count goes to the section "chosen-columns".
+
 Each reading is a process of its own (`python3 -I conformance/run.py --read ...` for a reference's),
 limited to BYTES of memory (`limits`), and goes to a file; the files are compared on disk. So what one file takes
 is given back before the next, and the run needs as much as its largest file."""
@@ -44,6 +47,7 @@ from result import counted as leave
 
 BYTES = 5 << 30   # a reading's memory
 COUNTED = 84      # the files a reference reads at the pinned parquet-testing commit
+PARTS = 0         # those of them read again for some of their columns
 ROWS = 1 << 16    # how many rows of a flat column are made into Python values at a time
 
 
@@ -145,6 +149,34 @@ def crate_reference(pq2ipc, path, scratch):
     return table_text(table)
 
 
+def some_columns(path):
+    """Every other top-level column of a file, from the second, in the file's order; None when it has
+    fewer than two, or names pyarrow would not take each as one column."""
+    names = pq.read_schema(path).names
+    if len(names) < 2 or len(set(names)) < len(names) or any('.' in n or not n for n in names):
+        return None
+    return names[1::2]
+
+
+def chosen(pqread, path, ours, theirs):
+    """What is wrong with pqread's reading of some of a file's columns, None when nothing is; and
+    whether there was one to judge. The names go in backwards: the columns come in the file's order."""
+    names = some_columns(path)
+    if names is None:
+        return None, False
+    why = reference_into(theirs, path, only=names)
+    if why:
+        return f'pyarrow: {why}', True
+    code = text_into([pqread, str(path), 'columns', *reversed(names)], ours)
+    if code != 0:
+        return f'exit {code}: {head_of(ours).strip()[:120]}', True
+    if not same(ours, theirs):
+        return first_difference(ours.read_text(errors='replace'), theirs.read_text(), 'pyarrow'), True
+    code = text_into([pqread, str(path), 'columns', names[0], 'no such column'], ours)
+    said = head_of(ours).strip()
+    return None if code == 2 and said == 'error no column named no such column' else f'an unknown name: exit {code}, {said[:120]}', True
+
+
 def table_lines(table):
     yield from (f'field {field_text(f)}' for f in table.schema)
     yield f'rows {table.num_rows}'
@@ -191,10 +223,11 @@ def text_into(argv, out):
     return run.returncode
 
 
-def reference_into(out, path, pq2ipc=None):
-    """The reading of `path` by pyarrow, or by the crate when `pq2ipc` is given, into the file `out`:
-    None, or why there is none."""
-    code = text_into([sys.executable, '-I', os.path.abspath(__file__), '--read', str(path), str(out) + '.arrow', *([pq2ipc] if pq2ipc else [])], out)
+def reference_into(out, path, pq2ipc=None, only=None):
+    """The reading of `path` by pyarrow (of the columns `only`, when given), or by the crate when
+    `pq2ipc` is given, into the file `out`: None, or why there is none."""
+    how = ['--columns', str(path), *only] if only else ['--read', str(path), str(out) + '.arrow', *([pq2ipc] if pq2ipc else [])]
+    code = text_into([sys.executable, '-I', os.path.abspath(__file__), *how], out)
     if code == 0:
         return None
     if code != 2:
@@ -212,14 +245,14 @@ def head_of(path, size=400):
         return f.read(size).decode('utf-8', 'replace')
 
 
-def reading(path, scratch, pq2ipc=None):
-    """`--read`: one reference's reading on standard output; exit status 2 and the reason when it
+def reading(path, scratch, pq2ipc=None, only=None):
+    """`--read` and `--columns`: one reference's reading on standard output; exit status 2 and the reason when it
     refuses the file."""
     try:
         if pq2ipc:
             sys.stdout.write(crate_reference(pq2ipc, path, pathlib.Path(scratch)))
         else:
-            for line in table_lines(pq.read_table(path)):
+            for line in table_lines(pq.ParquetFile(path).read(columns=only) if only else pq.read_table(path)):
                 sys.stdout.write(line + '\n')
     except Exception as e:
         sys.stdout.seek(0)
@@ -240,11 +273,13 @@ def first_difference(ours, theirs, judge):
 def main():
     if sys.argv[1] == '--read':
         return reading(*sys.argv[2:])
+    if sys.argv[1] == '--columns':
+        return reading(sys.argv[2], None, only=sys.argv[3:])
     pqread, data, report = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
     pq2ipc = sys.argv[4] if len(sys.argv) > 4 else None
     report.mkdir(parents=True, exist_ok=True)
     files = sorted(p for p in data.rglob('*') if p.is_file() and '.parquet' in p.name)
-    rows, counts, judged = [], {}, {}
+    rows, counts, judged, wrong, parts = [], {}, {}, [], 0
     ours, theirs = report / 'now.ours', report / 'now.theirs'
     for path in files:
         name = str(path.relative_to(data))
@@ -280,6 +315,11 @@ def main():
         if judge != 'pyarrow' and outcome != 'pass':
             detail = f'judged by {judge}: {detail}'
         judged[judge] = judged.get(judge, 0) + (why is None)
+        if outcome == 'pass' and judge == 'pyarrow' and name not in DOCUMENTED:
+            fault, was = chosen(pqread, path, ours, theirs)
+            parts += was
+            if fault:
+                wrong.append(f'columns      {name}  {fault}')
         rows.append(f'{outcome:12} {name}' + (f'  {detail}' if detail else ''))
     for left in (ours, theirs):
         left.unlink(missing_ok=True)
@@ -292,12 +332,17 @@ def main():
     whole = counts.get('pass', 0) == counted == COUNTED
     if not whole:
         rows.append(f'FAILED: {COUNTED} files are to pass')
+    rows += wrong
+    rows.append(f'{parts - len(wrong)} of {parts} files give the same values for some of their columns alone')
+    if parts != PARTS:
+        rows.append(f'FAILED: {PARTS} files are to be read so')
     rows.append(f'the most memory one reading held: {resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024:.0f} MB')
     text = '\n'.join(rows) + '\n'
     (report / 'summary.txt').write_text(text)
     leave(report, 'read', counts.get('pass', 0), max(counted, COUNTED))
+    leave(report, 'chosen-columns', parts - len(wrong), max(parts, PARTS))
     print(text, end='')
-    return 0 if whole else 1
+    return 0 if whole and not wrong and parts == PARTS else 1
 
 
 if __name__ == '__main__':

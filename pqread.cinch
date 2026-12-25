@@ -3,9 +3,10 @@
 -- form `conformance/run.py` prints pyarrow's reading of the same file, so the
 -- two compare as text.
 --
---   pqread PATH [least|most BYTES]
+--   pqread PATH [least|most BYTES | columns NAME...]
 --
 -- `least` lowers the least limit on a buffer, `most` gives the limit itself (parquet/read).
+-- `columns` reads the top-level columns named and no others.
 --
 -- Output: one line `field NAME: TYPE` per top-level field, with TYPE as
 -- pyarrow writes it; `rows N`; then per column `column NAME` and a line per
@@ -27,7 +28,7 @@ import data/list (foldl, map)
 import data/string as string
 import effect/process as process
 import parquet/load (slurp)
-import parquet/read (default-limit, read-parquet-least, read-parquet-limit)
+import parquet/read (default-limit, read-parquet-columns, read-parquet-least, read-parquet-limit)
 import text/strconv (atoi)
 
 say: String -> [IO] Unit
@@ -215,6 +216,7 @@ main = do
     Ok (Cons path Nil) -> show path (read-parquet-least default-limit)
     Ok (Cons path (Cons "least" (Cons n Nil))) -> under path read-parquet-least n
     Ok (Cons path (Cons "most" (Cons n Nil))) -> under path read-parquet-limit n
+    Ok (Cons path (Cons "columns" names)) -> show path (read-parquet-columns names)
     _ -> 64
 
 -- | The file read by `reader` with the limit `n` states.

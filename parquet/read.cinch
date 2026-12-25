@@ -8,7 +8,9 @@
 -- `read-parquet` lets a chunk's buffers have `default-limit` bytes, or `stored-times` the bytes
 -- the chunk stores where that is more. Either limit is of one buffer, not of their sum.
 --
--- Both take the file whole, as `Bytes`. A file whose footer is
+-- `read-parquet-columns` reads the top-level columns it is given the names of and decodes no other.
+--
+-- All take the file whole, as `Bytes`. A file whose footer is
 -- encrypted ("PARE") or that uses what this reader does not decode (LZO or
 -- Brotli pages, BIT_PACKED levels, an encoding for a type it does not
 -- apply to) is an `Err` naming what stopped it, never a table with wrong
@@ -16,15 +18,15 @@
 
 import arrow/array (ArrowArray, Batch, Table)
 import data/bytes as bytes
-import data/list (map)
+import data/list (elem, find, foldl, map)
 import data/string as string
 import parquet/assemble (assemble-column, leaf-nodes)
 import parquet/bytes (le32-at)
 import parquet/column (Leaf, read-chunk)
 import parquet/meta (ColMeta, file-meta, FileMeta, RowGroup)
-import parquet/schema (arrow-field, schema-fault, schema-tree, SCons, SEnd, SNode, SNodes, snodes-list)
+import parquet/schema (arrow-field, schema-fault, schema-tree, SNode, snodes-list)
 
-export read-parquet, read-parquet-least, read-parquet-limit, default-limit, stored-times, Limit (..), read-leaves, Parsed (..), parse-file
+export read-parquet, read-parquet-columns, read-parquet-least, read-parquet-limit, default-limit, stored-times, Limit (..), read-leaves, Parsed (..), parse-file
 
 -- | A file's footer read and its schema rebuilt, ready to read row groups.
 data Parsed = { pmeta: FileMeta, proot: SNode, pleaves: List SNode }
@@ -82,12 +84,28 @@ chunks-left room chunks = case chunks of
 
 -- | Every column chunk of a row group, decoded, in column order, no buffer past its chunk's limit.
 read-leaves: Limit -> Bytes -> List SNode -> List ColMeta -> List Leaf -> Result String (List Leaf)
-read-leaves lim file nodes chunks acc = case (nodes, chunks) of
+read-leaves lim file nodes chunks acc = chosen-leaves lim file nodes nodes chunks acc
+
+-- | `read-leaves` decoding only the chunks of the leaves `wanted`, in column order. Every other leaf
+-- is `unread`, so that a leaf's place in the list is still its column index.
+chosen-leaves: Limit -> Bytes -> List SNode -> List SNode -> List ColMeta -> List Leaf -> Result String (List Leaf)
+chosen-leaves lim file wanted nodes chunks acc = case (nodes, chunks) of
   (Nil, Nil) -> Ok (reverse acc)
-  (Cons n ns, Cons cm cs) -> case own-chunk lim file n cm of
-    Err e -> Err (string/concat n.el.ename (string/concat ": " e))
-    Ok l -> read-leaves lim file ns cs (Cons l acc)
+  (Cons n ns, Cons cm cs) ->
+    let (mine, later) = case wanted of
+          Cons w more -> if eq-i64 w.leaf n.leaf then (True, more) else (False, wanted)
+          Nil -> (False, Nil)
+    in
+    if not mine then chosen-leaves lim file later ns cs (Cons unread acc)
+      else (case own-chunk lim file n cm of
+        Err e -> Err (string/concat n.el.ename (string/concat ": " e))
+        Ok l -> chosen-leaves lim file later ns cs (Cons l acc))
   _ -> Err "a row group's column chunks do not match the schema's leaves"
+
+unread: Leaf
+unread =
+  let e = bytes/new 0 in
+  Leaf { lcount = 0, maxdef = 0, maxrep = 0, defs = e, reps = e, nv = 0, width = 0, ptype = 0, vals = e, offs = e, data = e, limit = 0 }
 
 -- | A leaf's chunk, when this file holds it and it is of the leaf's physical type.
 own-chunk: Limit -> Bytes -> SNode -> ColMeta -> Result String Leaf
@@ -97,22 +115,23 @@ own-chunk lim file n cm =
     else read-chunk (chunk-limit lim cm) file cm n.el.ptype n.el.type-len n.sdef n.srep
 
 -- | The top-level fields' arrays, each of the row group's `rows`.
-columns: List Leaf -> SNodes -> I64 -> List ArrowArray -> Result String (List ArrowArray)
+columns: List Leaf -> List SNode -> I64 -> List ArrowArray -> Result String (List ArrowArray)
 columns leaves ns rows acc = case ns of
-  SEnd -> Ok (reverse acc)
-  SCons n rest -> case assemble-column leaves n of
+  Nil -> Ok (reverse acc)
+  Cons n rest -> case assemble-column leaves n of
     Err e -> Err (string/concat n.el.ename (string/concat ": " e))
     Ok a -> if ne-i64 a.len rows then Err (string/concat n.el.ename ": holds another number of rows than its row group")
       else columns leaves rest rows (Cons a acc)
 
-batches: Limit -> Bytes -> Parsed -> List RowGroup -> List Batch -> Result String (List Batch)
-batches lim file p groups acc = case groups of
+-- | A batch for each row group, of the top-level fields `kept`, whose leaves are `wanted`.
+batches: Limit -> Bytes -> Parsed -> List SNode -> List SNode -> List RowGroup -> List Batch -> Result String (List Batch)
+batches lim file p kept wanted groups acc = case groups of
   Nil -> Ok (reverse acc)
-  Cons g rest -> case read-leaves lim file p.pleaves g.columns Nil of
+  Cons g rest -> case chosen-leaves lim file wanted p.pleaves g.columns Nil of
     Err e -> Err e
-    Ok leaves -> case columns leaves p.proot.kids g.rg-rows Nil of
+    Ok leaves -> case columns leaves kept g.rg-rows Nil of
       Err e -> Err e
-      Ok cols -> batches lim file p rest (Cons (Batch { rows = g.rg-rows, columns = cols }) acc)
+      Ok cols -> batches lim file p kept wanted rest (Cons (Batch { rows = g.rg-rows, columns = cols }) acc)
 
 -- | 2 GiB less one, the most a 32-bit Arrow offset reaches.
 default-limit: I64
@@ -129,9 +148,30 @@ read-parquet-least least file = read-within (Limit { least = least, times = stor
 read-parquet-limit: I64 -> Bytes -> Result String Table
 read-parquet-limit lim file = read-within (Limit { least = lim, times = 0 }) file
 
+-- | `read-parquet` of the top-level columns `names` gives and no others, in the file's order whatever
+-- the order of the names. A name the schema does not have is an error. The footer and the whole
+-- schema are checked as `read-parquet` checks them; the pages of a column left out are not read.
+read-parquet-columns: List String -> Bytes -> Result String Table
+read-parquet-columns names file = case parse-file file of
+  Err e -> Err e
+  Ok p ->
+    let all = snodes-list p.proot.kids in
+    case find (\name -> not (elem name (map (\n -> n.el.ename) all))) names of
+      Some name -> Err (string/concat "no column named " name)
+      None ->
+        let kept = reverse (foldl (\acc n -> if elem n.el.ename names then Cons n acc else acc) Nil all) in
+        table (Limit { least = default-limit, times = stored-times }) file p kept (leaves-of kept)
+
+leaves-of: List SNode -> List SNode
+leaves-of nodes = reverse (foldl (\acc n -> foldl (\more l -> Cons l more) acc (leaf-nodes n)) Nil nodes)
+
 read-within: Limit -> Bytes -> Result String Table
 read-within lim file = case parse-file file of
   Err e -> Err e
-  Ok p -> case batches (backed lim file p.pmeta.row-groups) file p p.pmeta.row-groups Nil of
+  Ok p -> table lim file p (snodes-list p.proot.kids) p.pleaves
+
+table: Limit -> Bytes -> Parsed -> List SNode -> List SNode -> Result String Table
+table lim file p kept wanted =
+  case batches (backed lim file p.pmeta.row-groups) file p kept wanted p.pmeta.row-groups Nil of
     Err e -> Err e
-    Ok bs -> Ok (Table { schema = map arrow-field (snodes-list p.proot.kids), metadata = Nil, batches = bs })
+    Ok bs -> Ok (Table { schema = map arrow-field kept, metadata = Nil, batches = bs })

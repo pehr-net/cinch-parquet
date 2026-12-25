@@ -14,7 +14,7 @@ import pathlib
 import re
 import sys
 
-COUNTED = ('read', 'written', 'crafted-refused', 'crafted-read', 'crafted-types', 'crafted-limits')
+COUNTED = ('read', 'chosen-columns', 'written', 'crafted-refused', 'crafted-read', 'crafted-types', 'crafted-limits')
 # Who judged, as the results page prints it; {} is parquet-testing's pin in upstream.json.
 SUITE = ("Apache's parquet-testing files at {}, read and written, judged by pyarrow, or by the Rust parquet crate or the "
          "file's own documentation where pyarrow cannot; its ALP columns, by the same values in PLAIN beside them; crafted "
