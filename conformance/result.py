@@ -15,6 +15,10 @@ import re
 import sys
 
 COUNTED = ('read', 'written', 'crafted-refused', 'crafted-read')
+# Who judged, as the results page prints it; {} is parquet-testing's pin in upstream.json.
+SUITE = ("Apache's parquet-testing files at {}, read and written, judged by pyarrow, or by the Rust parquet crate or the "
+         "file's own documentation where pyarrow cannot; its ALP columns, by the same values in PLAIN beside them; crafted "
+         "files, by the Parquet specification, those meant to be read by pyarrow too where it reads them")
 SAID = {'suite-refused': 'malformed.txt', 'alp-bits': 'bitcheck.txt'}
 
 
@@ -22,7 +26,7 @@ def counted(report, section, passed, total):
     """One check's count, for main() to gather."""
     where = pathlib.Path(report) / 'counts'
     where.mkdir(exist_ok=True)
-    (where / f'{section}.json').write_text(json.dumps({'cases': total, 'failed': total - passed}) + '\n')
+    (where / f'{section}.json').write_text(json.dumps({'passed': passed, 'total': total}) + '\n')
 
 
 def main():
@@ -33,9 +37,10 @@ def main():
         if len(said) != 1:
             sys.exit(f'{name}: {len(said)} lines that say N of M, where one is expected')
         passed, total = map(int, said[0])
-        sections[section] = {'cases': total, 'failed': total - passed}
-    total = sum(s['cases'] for s in sections.values())
-    result = {'suite': 'parquet', 'passed': total - sum(s['failed'] for s in sections.values()), 'total': total,
+        sections[section] = {'passed': passed, 'total': total}
+    pin = json.loads(pathlib.Path(__file__).resolve().parents[1].joinpath('upstream.json').read_text())['upstreams']['parquet-testing']['commit']
+    total = sum(s['total'] for s in sections.values())
+    result = {'suite': SUITE.format(pin[:9]), 'passed': sum(s['passed'] for s in sections.values()), 'total': total,
               'date': dt.datetime.now(dt.UTC).strftime('%Y-%m-%d'), 'sections': sections}
     if os.environ.get('PORT_COMMIT'):
         result['port_commit'] = os.environ['PORT_COMMIT']
