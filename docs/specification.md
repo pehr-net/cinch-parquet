@@ -37,8 +37,9 @@ is named.
 
 ## Rules broken until this reading, now fixed
 
-Each fix has a test beside it. They have run once, on Cinch `dd48b4847` without the
-patch series: every fix held. Three of the tests wanted pyarrow's reading of a valid file it refuses, and
+Each fix has a test beside it. The crafted ones have run once, on Cinch `dd48b4847` without the
+patch series, and the reader's fixes, a1 to a9, held; the writer's, a10, is tested with the corpus,
+which has not been run since. Three of the tests wanted pyarrow's reading of a valid file it refuses, and
 now state the reading themselves; they have not been run since.
 
 - **a1.** A repeated run's value was kept whole, so a definition level of 3 passed where the most is 1
