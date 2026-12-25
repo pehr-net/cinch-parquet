@@ -11,6 +11,9 @@
 //! The file is a `bytes::Bytes` the caller made once, so a call clones a reference to it and
 //! copies nothing, as a program holding the file in memory reads it. A failure is the crate's
 //! error, which the route gives as its failure value.
+// The clocks compare.cinch reads around each call: wall, thread CPU, process CPU.
+pub mod clocks;
+
 use arrow_array::Array;
 use bytes::Bytes;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;

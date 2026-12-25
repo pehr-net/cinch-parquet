@@ -18,9 +18,10 @@
 -- bytes, INT96 nanoseconds since the epoch, decimals little-endian two's
 -- complement of 16 or 32 bytes (from INT32, INT64, or the big-endian bytes
 -- of a fixed or variable byte array), everything else as stored. Byte
--- arrays keep the leaf's bytes and get offsets with a null's empty slot.
+-- arrays keep the leaf's bytes and get offsets with a null's empty slot; those of
+-- a text column must each be UTF-8.
 
-import arrow/array (arrays-of, ArraysEnd, ArrowArray, ArrowType, fixed-bytes, NoDict, TBool, TDecimal, TInt, TList, TMap, TNull, TTimestamp)
+import arrow/array (arrays-of, ArraysEnd, ArrowArray, ArrowType, fixed-bytes, NoDict, TBool, TDecimal, TInt, TList, TMap, TNull, TTimestamp, TUtf8)
 import arrow/buf (Buf, buf-of, nat-of)
 -- `data-bytes`, not `bytes`: the selection from parquet/bytes also binds `bytes/`, and
 -- both modules export `set-u8`.
@@ -299,6 +300,7 @@ leaf-array l el kind e r count valid =
     else if times-within count (slot-bytes l kind) l.limit < 0 then Err "column's values pass the limit"
     else if not (int-fits kind l.width) then Err "integer type wider than its column"
     else if not (decimals-fit l (conv-of l kind) 0 (nat-of l.nv)) then Err "decimal value past its Arrow type's width"
+    else if is-text kind && not (text-valid l) then Err "text is not valid UTF-8"
     else if eq-i64 l.width 0 then
       case kind of
         TDecimal bits _ _ ->
@@ -318,6 +320,37 @@ leaf-array l el kind e r count valid =
           let out = data-bytes/new (nat-of size) in
           let _ = spread l e r c out in
           Ok (make kind count valid (data-bytes/new 0) out Nil)
+
+is-text: ArrowType -> Bool
+is-text kind = case kind of
+  TUtf8 -> True
+  _ -> False
+
+-- | Whether every value of a byte-array leaf is UTF-8: the values' bytes are, end to end, and
+-- none starts inside a character. The buffer is checked whole, in place: past the last value it
+-- holds 0, which is UTF-8, but for the 15 bytes a short value's copy may leave there
+-- (parquet/column, `plain-copy`), which are cleared first.
+text-valid: Leaf -> Bool
+text-valid l =
+  let _ = clear l.data (le32-at l.offs (wrapping-mul-i64 4 l.nv)) 16 in
+  string/utf8-valid-from l.data 0 && starts-whole l.data l.offs 0 (nat-of l.nv)
+
+-- | 0 in the `k` bytes from `i`, as far as `b` goes.
+clear: Bytes -> I64 -> Nat -> Unit
+clear b i k =
+  if k == 0 then ()
+    else
+      let _ = set-u8 b i 0 in
+      clear b (wrapping-add-i64 i 1) (k - 1)
+
+-- | Whether none of the `k` values from `v` starts with a byte that continues a character.
+starts-whole: Bytes -> Bytes -> I64 -> Nat -> Bool
+starts-whole text offs v k =
+  if k == 0 then True
+    else
+      let first = u8-at text (le32-at offs (wrapping-mul-i64 4 v)) in
+      if 128 <= first && first < 192 then False
+        else starts-whole text offs (wrapping-add-i64 v 1) (k - 1)
 
 -- | Whether big-endian decimals `v` onward keep their value in `ow` bytes: what a longer one has
 -- before its last `ow` bytes must be its sign. Other conversions hold every value.

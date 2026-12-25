@@ -10,6 +10,8 @@ Every bench record in [bench/results/](../results/), newest first, rendered by p
 
 **Preliminary.** These figures are the wall-clock time of one call on a shared VM (chatg, load 2.6, 2.6, 2.4 at the start of the run; clock: the Cinch runtime's monotonic clock (cinch_clock_monotonic_ns) around one call), and have not been reviewed for integrity.
 
+Cinch was built here with patches of ours that Cinch does not have yet, so a program you build with Cinch's own `cinch build` may be slower than these figures. Patch 0011 reaches a program only through our driver, `cinch-project`, whichever compiler has it.
+
 Reference: `parquet/compare/2026-12-23T1939-chatg`.
 
 - Machine: chatg, 12 cores (Intel(R) Core(TM) Ultra X7 358H, microcode 0x11a), a KVM guest on girdwood, kernel 7.0.0-56-generic, load 2.6, 2.6, 2.4 at the start
@@ -45,9 +47,37 @@ Each round is a faint dot and each median a large one with its 95% interval; the
 
 Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
 
+Not like for like: in read:gzip, parquet-rs checks row starts and equal column lengths and UTF-8, which Cinch does not; in read:gzip, pyarrow checks level range and row starts and equal column lengths, which Cinch does not; in read:lz4, parquet-rs checks row starts and equal column lengths and UTF-8, which Cinch does not; in read:lz4, pyarrow checks level range and row starts and equal column lengths, which Cinch does not; in read:none, parquet-rs checks row starts and equal column lengths and UTF-8, which Cinch does not; in read:none, pyarrow checks level range and row starts and equal column lengths, which Cinch does not; in read:snappy, parquet-rs checks row starts and equal column lengths and UTF-8, which Cinch does not; in read:snappy, pyarrow checks level range and row starts and equal column lengths, which Cinch does not; in read:zstd, parquet-rs checks row starts and equal column lengths and UTF-8, which Cinch does not; in read:zstd, pyarrow checks level range and row starts and equal column lengths, which Cinch does not.
+
+What each checks of its input:
+
+- every other case, cinch-parquet: lengths, decompressed size, gzip checksum, level counts, dictionary indices (read in the source, parquet/column.cinch and parquet/codec.cinch at 141838243, the commit timed)
+- every other case, parquet-rs: lengths, decompressed size, gzip checksum, level counts, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, src/column/reader.rs, src/arrow/array_reader, src/arrow/buffer/offset_buffer.rs)
+- every other case, pyarrow: lengths, decompressed size, gzip checksum, level counts, level range, dictionary indices, row starts, equal column lengths (read in the source, Arrow C++ 23.0.1: cpp/src/parquet/column_reader.cc, decoder.cc, arrow/reader.cc and arrow/reader_internal.cc; page_checksum_verification is off by default)
+- `pages:none`, cinch-parquet: lengths, decompressed size, gzip checksum (read in the source, bench/pages.cinch and parquet/codec.cinch at 141838243, the commit timed)
+- `pages:none`, parquet-rs: lengths, decompressed size, gzip checksum (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page)
+- `pages:snappy`, cinch-parquet: lengths, decompressed size, gzip checksum (read in the source, bench/pages.cinch and parquet/codec.cinch at 141838243, the commit timed)
+- `pages:snappy`, parquet-rs: lengths, decompressed size, gzip checksum (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page)
+- `pages:zstd`, cinch-parquet: lengths, decompressed size, gzip checksum (read in the source, bench/pages.cinch and parquet/codec.cinch at 141838243, the commit timed)
+- `pages:zstd`, parquet-rs: lengths, decompressed size, gzip checksum (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page)
+- `pages:gzip`, cinch-parquet: lengths, decompressed size, gzip checksum (read in the source, bench/pages.cinch and parquet/codec.cinch at 141838243, the commit timed)
+- `pages:gzip`, parquet-rs: lengths, decompressed size, gzip checksum (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page)
+- `pages:lz4`, cinch-parquet: lengths, decompressed size, gzip checksum (read in the source, bench/pages.cinch and parquet/codec.cinch at 141838243, the commit timed)
+- `pages:lz4`, parquet-rs: lengths, decompressed size, gzip checksum (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page)
+- `read/`, cinch-parquet: lengths, decompressed size, gzip checksum, level counts, level range, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, parquet/column.cinch, parquet/codec.cinch, parquet/assemble.cinch and parquet/read.cinch)
+- `read/`, parquet-rs: lengths, decompressed size, gzip checksum, level counts, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, src/column/reader.rs, src/arrow/array_reader, src/arrow/buffer/offset_buffer.rs)
+- `read/`, pyarrow: lengths, decompressed size, gzip checksum, level counts, level range, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, Arrow C++ 23.0.1: cpp/src/parquet/column_reader.cc, decoder.cc, arrow/reader.cc and arrow/reader_internal.cc; page_checksum_verification is off by default; validate(full=True): cpp/src/arrow/array/validate.cc)
+- `quick/`, cinch-parquet: lengths, decompressed size, gzip checksum, level counts, level range, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, parquet/column.cinch, parquet/codec.cinch, parquet/assemble.cinch and parquet/read.cinch)
+- `quick/`, parquet-rs: lengths, decompressed size, gzip checksum, level counts, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, src/column/reader.rs, src/arrow/array_reader, src/arrow/buffer/offset_buffer.rs)
+- `quick/`, pyarrow: lengths, decompressed size, gzip checksum, level counts, level range, dictionary indices, row starts, equal column lengths (read in the source, Arrow C++ 23.0.1: cpp/src/parquet/column_reader.cc, decoder.cc, arrow/reader.cc and arrow/reader_internal.cc; page_checksum_verification is off by default)
+- `pages/`, cinch-parquet: lengths, decompressed size, gzip checksum (read in the source, bench/pages.cinch and parquet/codec.cinch)
+- `pages/`, parquet-rs: lengths, decompressed size, gzip checksum (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page)
+
 ## cinch-parquet against parquet-rs: from 4.5x slower (read:none) to 374x slower (pages:gzip) (time per call, lower is faster): read a Parquet file of 1,000,000 rows and six column types, per compression codec · parquet/compare/2026-12-23T1404-chatg · Preliminary: not reviewed for integrity
 
 **Preliminary.** These figures are the wall-clock time of one call on a shared VM (chatg, load 2.0, 2.3, 2.2 at the start of the run; clock: the Cinch runtime's monotonic clock (cinch_clock_monotonic_ns) around one call), and have not been reviewed for integrity.
+
+Cinch was built here with patches of ours that Cinch does not have yet, so a program you build with Cinch's own `cinch build` may be slower than these figures. Patch 0011 reaches a program only through our driver, `cinch-project`, whichever compiler has it.
 
 Reference: `parquet/compare/2026-12-23T1404-chatg`.
 
@@ -81,3 +111,29 @@ Each round is a faint dot and each median a large one with its 95% interval; the
 | decompress every page of the lz4-compressed file, decoding nothing (pages:lz4) | 131 | 11.2 | 11.6 |  |  |
 
 Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the paired ratios, and the 95% interval lies beyond 1 by more than 5%, the spread between separate runs).
+
+Not like for like: in read:gzip, parquet-rs checks row starts and equal column lengths and UTF-8, which Cinch does not; in read:gzip, pyarrow checks level range and row starts and equal column lengths, which Cinch does not; in read:lz4, parquet-rs checks row starts and equal column lengths and UTF-8, which Cinch does not; in read:lz4, pyarrow checks level range and row starts and equal column lengths, which Cinch does not; in read:none, parquet-rs checks row starts and equal column lengths and UTF-8, which Cinch does not; in read:none, pyarrow checks level range and row starts and equal column lengths, which Cinch does not; in read:snappy, parquet-rs checks row starts and equal column lengths and UTF-8, which Cinch does not; in read:snappy, pyarrow checks level range and row starts and equal column lengths, which Cinch does not; in read:zstd, parquet-rs checks row starts and equal column lengths and UTF-8, which Cinch does not; in read:zstd, pyarrow checks level range and row starts and equal column lengths, which Cinch does not.
+
+What each checks of its input:
+
+- every other case, cinch-parquet: lengths, decompressed size, gzip checksum, level counts, dictionary indices (read in the source, parquet/column.cinch and parquet/codec.cinch at 141838243, the commit timed)
+- every other case, parquet-rs: lengths, decompressed size, gzip checksum, level counts, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, src/column/reader.rs, src/arrow/array_reader, src/arrow/buffer/offset_buffer.rs)
+- every other case, pyarrow: lengths, decompressed size, gzip checksum, level counts, level range, dictionary indices, row starts, equal column lengths (read in the source, Arrow C++ 23.0.1: cpp/src/parquet/column_reader.cc, decoder.cc, arrow/reader.cc and arrow/reader_internal.cc; page_checksum_verification is off by default)
+- `pages:none`, cinch-parquet: lengths, decompressed size, gzip checksum (read in the source, bench/pages.cinch and parquet/codec.cinch at 141838243, the commit timed)
+- `pages:none`, parquet-rs: lengths, decompressed size, gzip checksum (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page)
+- `pages:snappy`, cinch-parquet: lengths, decompressed size, gzip checksum (read in the source, bench/pages.cinch and parquet/codec.cinch at 141838243, the commit timed)
+- `pages:snappy`, parquet-rs: lengths, decompressed size, gzip checksum (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page)
+- `pages:zstd`, cinch-parquet: lengths, decompressed size, gzip checksum (read in the source, bench/pages.cinch and parquet/codec.cinch at 141838243, the commit timed)
+- `pages:zstd`, parquet-rs: lengths, decompressed size, gzip checksum (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page)
+- `pages:gzip`, cinch-parquet: lengths, decompressed size, gzip checksum (read in the source, bench/pages.cinch and parquet/codec.cinch at 141838243, the commit timed)
+- `pages:gzip`, parquet-rs: lengths, decompressed size, gzip checksum (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page)
+- `pages:lz4`, cinch-parquet: lengths, decompressed size, gzip checksum (read in the source, bench/pages.cinch and parquet/codec.cinch at 141838243, the commit timed)
+- `pages:lz4`, parquet-rs: lengths, decompressed size, gzip checksum (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page)
+- `read/`, cinch-parquet: lengths, decompressed size, gzip checksum, level counts, level range, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, parquet/column.cinch, parquet/codec.cinch, parquet/assemble.cinch and parquet/read.cinch)
+- `read/`, parquet-rs: lengths, decompressed size, gzip checksum, level counts, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, src/column/reader.rs, src/arrow/array_reader, src/arrow/buffer/offset_buffer.rs)
+- `read/`, pyarrow: lengths, decompressed size, gzip checksum, level counts, level range, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, Arrow C++ 23.0.1: cpp/src/parquet/column_reader.cc, decoder.cc, arrow/reader.cc and arrow/reader_internal.cc; page_checksum_verification is off by default; validate(full=True): cpp/src/arrow/array/validate.cc)
+- `quick/`, cinch-parquet: lengths, decompressed size, gzip checksum, level counts, level range, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, parquet/column.cinch, parquet/codec.cinch, parquet/assemble.cinch and parquet/read.cinch)
+- `quick/`, parquet-rs: lengths, decompressed size, gzip checksum, level counts, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, src/column/reader.rs, src/arrow/array_reader, src/arrow/buffer/offset_buffer.rs)
+- `quick/`, pyarrow: lengths, decompressed size, gzip checksum, level counts, level range, dictionary indices, row starts, equal column lengths (read in the source, Arrow C++ 23.0.1: cpp/src/parquet/column_reader.cc, decoder.cc, arrow/reader.cc and arrow/reader_internal.cc; page_checksum_verification is off by default)
+- `pages/`, cinch-parquet: lengths, decompressed size, gzip checksum (read in the source, bench/pages.cinch and parquet/codec.cinch)
+- `pages/`, parquet-rs: lengths, decompressed size, gzip checksum (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page)

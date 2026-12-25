@@ -330,6 +330,17 @@
    "error": 2
   },
   {
+   "name": "bad-text-byte",
+   "export": "to_arrow_ipc",
+   "args": [
+    {
+     "file": "bad-text-byte.parquet"
+    },
+    -1
+   ],
+   "error": 2
+  },
+  {
    "name": "bad-past-limit",
    "export": "to_arrow_ipc",
    "args": [
@@ -363,6 +374,18 @@
    ],
    "output_len": 20,
    "output_sha256": "785e8bca372cb6136ca35d711b968fbfb5c05b44293d8bcbcf77a2de19eb231b"
+  },
+  {
+   "name": "why-text",
+   "export": "refusal",
+   "args": [
+    {
+     "file": "bad-text-byte.parquet"
+    },
+    -1
+   ],
+   "output_len": 26,
+   "output_sha256": "506c4dbd118470862f27bbbdc677e2c23482e01644ebc231854c2534c38b267c"
   },
   {
    "name": "why-nothing",
