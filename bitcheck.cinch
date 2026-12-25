@@ -14,7 +14,7 @@ import effect/process as process
 import parquet/column (Leaf)
 import parquet/load (slurp)
 import parquet/meta (RowGroup)
-import parquet/read (default-limit, Limit (..), parse-file, Parsed, read-leaves)
+import parquet/read (default-limit, Limit, parse-file, Parsed, read-leaves)
 
 say: String -> [IO] Unit
 say s = ioWrite (string/to-bytes (string/concat s "\n"))

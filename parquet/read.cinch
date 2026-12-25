@@ -53,8 +53,8 @@ stored-times = 64
 
 chunk-limit: Limit -> ColMeta -> I64
 chunk-limit lim cm =
-  let own = wrapping-mul-i64 lim.times cm.compressed in
-  if lim.least < own then own else lim.least
+  let justified = wrapping-mul-i64 lim.times cm.compressed in
+  if lim.least < justified then justified else lim.least
 
 -- | `lim` where the chunks' stored sizes, as the footer states them, add up to no more than the
 -- bytes before the footer; else its `least` alone. Chunks that share bytes, or claim bytes the
