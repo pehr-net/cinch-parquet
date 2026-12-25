@@ -21,7 +21,7 @@ import arrow/buf (buf-bytes, nat-of)
 import data/bytes as bytes
 import data/bytes-builder (BytesBuilder)
 import data/bytes-builder as bytes-builder
-import data/list (foldr, map)
+import data/list (foldl, map)
 import data/string as string
 import parquet/bytes (le16-at, le32-at, le64-at, u8-at)
 import text/gzip as gzip
@@ -346,7 +346,7 @@ write-parquet t codec =
       Ok ps -> case groups ps codec t.batches 4 Nil Nil of
         Err e -> Err e
         Ok (chunks, rgs) ->
-          let rows = foldr (\b acc -> wrapping-add-i64 b.rows acc) 0 t.batches in
+          let rows = foldl (\acc b -> wrapping-add-i64 b.rows acc) 0 t.batches in
           let root = WStruct [(4, WBin (string/to-bytes "schema")), (5, WI32 (list-length-i64 ps 0))] in
           let schema = Cons root (map (\fp -> case fp of
                 (f, p) -> element f p) ps) in

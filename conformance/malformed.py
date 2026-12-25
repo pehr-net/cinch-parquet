@@ -3,7 +3,7 @@
 with its reason, or read as the specification says to. Runs on the VM, in the build sandbox, from `run.py conformance`
 (steps/conformance.sh).
 
-    python3 -I conformance/malformed.py PQREAD REPORT_DIR PQ2IPC [--observe]
+    python3 -I conformance/malformed.py PQREAD REPORT_DIR PQ2IPC [--writer PQWRITE] [--observe]
 
 Each case is two files this script writes byte by byte: a well-formed one, which pqread must
 read as pyarrow does, and the same file with one field changed, which pqread must refuse with
@@ -11,10 +11,11 @@ the case's reason. The first shows that the refusal is of the changed field. Wha
 the Rust `parquet` crate do with the changed file is reported beside it, and never judged. The
 files of PASSED_OVER carry an annotation a reader should pass over, and must read as their
 well-formed twins do. Where pyarrow refuses a valid file, STATED has the reading, worked out from
-the specification by hand: two of LISTS, and one twin. With
+the specification by hand: two of LISTS, and one twin. The files of WIDE have what a loop that
+keeps stack for each item would stop at, and with --writer some are written back too. With
 --observe nothing is judged: the report says what a pqread does with each file.
 
-Every program reads under a limit of time and memory, since a changed count can ask for either,
+Every program reads under a limit of time, memory and stack, since a changed count can ask for either,
 and two cases run at once.
 Writes REPORT_DIR/malformed-files.txt (a line per case) and prints it; exit status 1 when a case
 fails."""
@@ -36,6 +37,7 @@ FLAT, PER_BYTE = 256 << 10, 128
 MANY = 250_000_000   # a claim of values: at eight bytes each, just under the reader's limit
 SOME = 25_000_000    # and one of 200 MB, which a machine would grant without a word
 M64 = (1 << 64) - 1
+STACK = '2M'   # a Rust thread's, on which a call from Rust runs the reader
 INT32, INT64, DOUBLE, BYTES_, FIXED = 1, 2, 5, 6, 7
 LIST, DECIMAL, TIME, TIMESTAMP, INTEGER, UNKNOWN = 3, 5, 7, 8, 10, 11   # LogicalType's fields
 SNAPPY = 1
@@ -82,7 +84,7 @@ def thrift(v):
         raw = v.encode() if isinstance(v, str) else v
         return varint(len(raw)) + raw
     if isinstance(v, list):
-        head = bytes([len(v) << 4 | kind(v[0])]) if len(v) < 15 else bytes([0xf0 | kind(v[0])]) + varint(len(v))
+        head = bytes([len(v) << 4 | (kind(v[0]) if v else 12)]) if len(v) < 15 else bytes([0xf0 | kind(v[0])]) + varint(len(v))
         return head + b''.join(thrift(x) for x in v)
     out, last = b'', 0
     for i, x in sorted(v.items()):
@@ -181,6 +183,41 @@ def siblings(second):
     ones = [levels(varint(n << 1) + b'\1') + le(range(n), 4) for n in (3, second)]
     return parquet([column('x', INT32, page(ones[0], 3, PLAIN), 3, path=['g', 'x']),
                     column('y', INT32, page(ones[1], second, PLAIN), second, path=['g', 'y'])], 3, group='g')
+
+
+def many(groups=0, entries=0):
+    """One INT32 column in `groups` row groups of one row, all on the same page, or in none, and `entries`
+    key-value pairs."""
+    one = page(le([7], 4), 1, PLAIN)
+    chunk = {2: 4, 3: {1: I32(INT32), 2: [I32(0)], 3: ['x'], 4: I32(0), 5: 1, 6: len(one), 7: len(one), 9: 4}}
+    foot = {1: I32(1), 2: [{4: 'schema', 5: I32(1)}, {1: I32(INT32), 3: I32(REQUIRED), 4: 'x'}], 3: groups,
+            4: [{1: [chunk], 2: len(one), 3: 1}] * groups}
+    foot = thrift(foot | ({5: [{1: f'k{i}', 2: 'v'} for i in range(entries)]} if entries else {}))
+    return b'PAR1' + one + foot + len(foot).to_bytes(4, 'little') + b'PAR1'
+
+
+def wide(n, struct=False, filled=False):
+    """`n` INT32 columns under the root, or under one optional group: a schema with no row groups, or
+    with one of one row, each column's value on the same page."""
+    names = [f'c{i}' for i in range(n)]
+    leaves = [{1: I32(INT32), 3: I32(REQUIRED), 4: c} for c in names]
+    top = [{4: 'schema', 5: I32(1)}, {3: I32(OPTIONAL), 4: 'g', 5: I32(n)}] if struct else [{4: 'schema', 5: I32(n)}]
+    one = page((levels(varint(1 << 1) + b'\1') if struct else b'') + le([7], 4), 1, PLAIN)
+    chunk = {4: I32(0), 5: 1, 6: len(one), 7: len(one), 9: 4}
+    chunks = [{2: 4, 3: {1: I32(INT32), 2: [I32(0)], 3: ['g', c] if struct else [c], **chunk}} for c in names]
+    groups = [{1: chunks, 2: len(one) * n, 3: 1}] if filled else []
+    foot = thrift({1: I32(1), 2: top + leaves, 3: len(groups), 4: groups})
+    return b'PAR1' + one + foot + len(foot).to_bytes(4, 'little') + b'PAR1'
+
+
+def wide_text(n, struct=False, filled=False):
+    """What pqread says of it, on one line."""
+    fields = [f'c{i}: int32 not null' for i in range(n)]
+    head = f'field g: struct<{", ".join(fields)}>' if struct else ' '.join('field ' + f for f in fields)
+    if not filled:
+        return f'{head} rows 0 ' + ('column g' if struct else ' '.join(f'column c{i}' for i in range(n)))
+    body = 'column g {' + ', '.join(f'"c{i}": 7' for i in range(n)) + '}' if struct else ' '.join(f'column c{i} 7' for i in range(n))
+    return f'{head} rows 1 {body}'
 
 
 def list_beside(logical):
@@ -395,11 +432,28 @@ LISTS = [
     ('list-of-array', 'the same, the group named `array`', repeated_twice('array')),
     ('list-beside-unknown', 'the converted type LIST beside a logical type that is not known, 9', list_beside(9)),
 ]
+# Valid files of many columns, for a loop that keeps stack for each: a schema's elements, a struct's
+# fields, a row group's columns, a file's row groups and key-value entries.
+WIDE = [
+    ('wide-columns', '100,000 columns and no rows', wide(100_000)),
+    ('wide-struct', 'a struct of 100,000 fields and no rows', wide(100_000, struct=True)),
+    ('wide-row', '10,000 columns of one row', wide(10_000, filled=True)),
+    ('wide-struct-row', 'a struct of 10,000 fields and one row', wide(10_000, struct=True, filled=True)),
+    ('wide-groups', '100,000 row groups of one row', many(groups=100_000)),
+    ('wide-metadata', '100,000 key-value entries', many(entries=100_000)),
+]
+WRITTEN = {'wide-columns', 'wide-row', 'wide-groups'}   # and written back: the writer takes flat tables
 # What a file reads as where pyarrow 23 refuses it, by the specification's text. The crate reads the two
 # lists as lists of lists, without the group between. -5 in 17 bytes, one more than pyarrow takes, is
 # the `fb` and fifteen `ff` of Arrow's 16, low byte first. The third rule makes the repeated group
 # itself the element, required, and the repeated field in it a list of its own.
 STATED = {
+    'wide-groups': 'field x: int32 not null rows 100000 column x' + ' 7' * 100_000,
+    'wide-metadata': 'field x: int32 not null rows 0 column x',
+    'wide-columns': wide_text(100_000),
+    'wide-struct': wide_text(100_000, struct=True),
+    'wide-row': wide_text(10_000, filled=True),
+    'wide-struct-row': wide_text(10_000, struct=True, filled=True),
     'list-beside-unknown': 'field g: list<x: int32 not null> not null rows 1 column g [7, 8, 9]',
     'decimal-value': 'field x: decimal128(38, 0) not null rows 1 column x "dfb' + 'ff' * 15 + '"',
     **{name: f'field g: list<{group}: struct<x: list<x: int32 not null> not null> not null> not null '
@@ -417,7 +471,7 @@ def run(argv):
     """(exit status, first 200 characters of what it said, all of its output, the peak of its live
     heap in bytes where it is a Cinch program)."""
     held = RUNNER.limits(argv, BYTES, processor)
-    held['env']['CINCH_ALLOC_STATS'] = '1'
+    held['env'].update(CINCH_ALLOC_STATS='1', CINCH_STACK_SIZE=STACK)
     try:
         r = subprocess.run(argv, capture_output=True, timeout=STALLED, check=False, **held)
     except subprocess.TimeoutExpired:
@@ -471,6 +525,7 @@ def main():
         return reading(sys.argv[2], pathlib.Path(sys.argv[3]), sys.argv[4])
     pqread, report, pq2ipc = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
     observe = '--observe' in sys.argv
+    writer = sys.argv[sys.argv.index('--writer') + 1] if '--writer' in sys.argv else None
     where = report / 'malformed'
     where.mkdir(parents=True, exist_ok=True)
     def one(case):
@@ -518,7 +573,8 @@ def main():
         ours.write_bytes(crafted)
         ran = run([pqread, str(ours)])
         if good is None:
-            others = [(who, run([sys.executable, '-I', __file__, '--read', who, str(ours), pq2ipc])) for who in ('pyarrow', 'parquet-rs')]
+            others = [(who, run([sys.executable, '-I', __file__, '--read', who, str(ours), pq2ipc])) for who in ('pyarrow', 'parquet-rs')
+                      if name.split('-')[0] != 'wide']
             wanted = STATED.get(name) or plain(others[0][1][2])
             failed = ran[0] != 0 or plain(ran[2]) != wanted
         else:
@@ -526,11 +582,17 @@ def main():
             code, wanted, whole, _ = run([pqread, str(twin)])
             failed = ran[0] != 0 or code != 0 or ran[2] != whole
             others = []
+        if writer and name in WRITTEN:
+            again = where / f'{name}.written.parquet'
+            wrote = run([writer, str(ours), str(again), '0'])
+            back = run([pqread, str(again)]) if wrote[0] == 0 else wrote
+            if wrote[0] != 0 or plain(back[2]) != wanted:
+                failed, ran = True, (back[0], f'written back: exit {back[0]}: {back[1]}', '', None)
         return [f'{"FAILED" if failed else "read"} {name}: {what}\n  ours: {ran[1]}'
-                + (f'\n  wanted: {wanted}' if failed else '')
+                + (f'\n  wanted: {wanted[:200]}' if failed else '')
                 + ''.join(f'\n  {who} {"read it" if r[0] == 0 else "refused"}: {r[1]}' for who, r in others)], failed
 
-    alike = [] if observe else PASSED_OVER + [(name, what, None, file) for name, what, file in LISTS]
+    alike = [] if observe else PASSED_OVER + [(name, what, None, file) for name, what, file in LISTS + WIDE]
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         done, read = list(pool.map(one, CASES)), list(pool.map(same, alike))
     rows, bad = [line for lines, _ in done for line in lines], sum(failed for _, failed in done)
@@ -539,7 +601,7 @@ def main():
         rows.append(f'{len(CASES) - bad} of {len(CASES)} malformed files refused with their reason, their well-formed twins read as pyarrow or the specification has them')
         rows += [line for lines, _ in read for line in lines]
         misread = sum(failed for _, failed in read)
-        rows.append(f'{len(alike) - misread} of {len(alike)} files read as the specification says: {len(PASSED_OVER)} annotations passed over, {len(LISTS)} lists')
+        rows.append(f'{len(alike) - misread} of {len(alike)} files read as the specification says: {len(PASSED_OVER)} annotations passed over, {len(LISTS)} lists, {len(WIDE)} of many columns')
         RUNNER.leave(report, 'crafted-read', len(alike) - misread, len(alike))
         bad += misread
     text = '\n'.join(rows) + '\n'

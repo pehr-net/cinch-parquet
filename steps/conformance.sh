@@ -22,7 +22,7 @@ mkdir -p report
 python3 -I conformance/run.py "$PROGRAMS/pqread" "$TESTING_SRC/data" report "$COMPETITORS/release/pq2ipc"
 code=$?
 python3 -I conformance/write.py "$PROGRAMS/pqwrite" "$TESTING_SRC/data" report "$PORT_CACHE/written" || code=$?
-python3 -I conformance/malformed.py "$PROGRAMS/pqread" report "$COMPETITORS/release/pq2ipc" || code=$?
+python3 -I conformance/malformed.py "$PROGRAMS/pqread" report "$COMPETITORS/release/pq2ipc" --writer "$PROGRAMS/pqwrite" || code=$?
 bash steps/stage3.sh "$opt" | tail -20 | tee report/malformed.txt || code=$?
 "$PROGRAMS/bitcheck" "$TESTING_SRC/data/alp_extended.zstd.parquet" 2>&1 | tee report/bitcheck.txt || code=$?
 python3 -I conformance/result.py report "$PORT_OUT/result.json" || code=$?
