@@ -108,13 +108,6 @@
     "arrow/buf.slot-s32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
     "arrow/buf.slot-u32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
     "arrow/buf.slot-i64": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
-    "arrow/buf.l-add": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-sub": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-and": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-shr": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-lt": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-ld64": "loads by address in a speed experiment; the caller checks the range once, by hand",
-    "arrow/buf.l-ld8": "loads by address in a speed experiment; the caller checks the range once, by hand",
     "foreign/managed": "keeps a mapped file open while a slice of it is alive, and unmaps it after the last"
    },
    "false": "proofs/false/effects-ambient"
@@ -134,13 +127,6 @@
     "arrow/buf.slot-s32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
     "arrow/buf.slot-u32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
     "arrow/buf.slot-i64": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
-    "arrow/buf.l-add": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-sub": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-and": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-shr": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-lt": "one machine instruction on integers, touching no memory; part of a speed experiment",
-    "arrow/buf.l-ld64": "loads by address in a speed experiment; the caller checks the range once, by hand",
-    "arrow/buf.l-ld8": "loads by address in a speed experiment; the caller checks the range once, by hand",
     "foreign/managed": "keeps a mapped file open while a slice of it is alive, and unmaps it after the last"
    },
    "false": "proofs/false/effects-ambient"
