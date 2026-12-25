@@ -16,7 +16,7 @@ projects, or the Cinch project. Where this reader and the format disagree, the b
 
 ## What works
 
-The conformance and proof results below are of one commit, `b25145f`, on Cinch `dd48b4847` with no
+The conformance and proof results below are of one commit, `6e5780b`, on Cinch `dd48b4847` with no
 patches (cincha, 2026-12-25). The speed figures are older, and say of what. Not checked: files from
 writers beyond those named, fuzzing, and memory for all of a file's buffers together.
 
@@ -80,7 +80,7 @@ the file and the table in memory), and malformed input beyond the next section's
 A page's counts and widths are claims, checked before anything is made or moved by them. A file
 that fails a check is refused with an error naming the column, never read as other values.
 
-- **42 crafted files are refused, each for its own reason, and 11 read as the specification
+- **42 crafted files are refused, each for its own reason, and 17 read as the specification
   says** (`conformance/malformed.py`; [docs/specification.md](docs/specification.md) has the rules).
   In each of the 42 a count, width or length is changed in a well-formed file, which is read beside
   it. They claim run
@@ -88,6 +88,8 @@ that fails a check is refused with an error naming the column, never read as oth
   a schema nested 100,000 deep, and buffers of 200 MB and 2 GB from about 100 bytes. The reader's
   peak heap, by the runtime's own count, stays within 256 KiB and 128 bytes for each byte of the
   file. This is a list of cases, not fuzzing.
+- **Files of many items are read and written on a 2 MiB stack**, a Rust thread's: 100,000 columns,
+  struct fields, row groups or key-value entries, among the 17. The writer takes the flat ones.
 - **A buffer for a page's values is at most 2,147,483,647 bytes** with `read-parquet`;
   `read-parquet-limit` takes the limit. It holds for each buffer, not for their sum. A value
   counts for its own width, for at least 4 bytes, and for at least 8 in a byte array, so at the
