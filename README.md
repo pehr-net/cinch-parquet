@@ -30,7 +30,7 @@ projects, or the Cinch project. Where this reader and the format disagree, the b
 
 **Conformance: all 84 parquet-testing files that a reference reads give the same schema and the
 same values here** (`run.py conformance`; 102 files at parquet-testing `dd09f358`; Stage 3 at Cinch `078988572`
-with the whole patch series, cinch-arrow `e54baa8`, chatg, 2026-12-24).
+with the patch series, cinch-arrow `55ed7d4`, chatg, 2026-12-24).
 `conformance/run.py` reads each file with `pqread` and with a reference, and compares their
 text; the per-file outcomes land in `scratch/conformance/summary.txt`. The reference is pyarrow
 23.0.1 (Debian's `python3-pyarrow`), which reads 78 of the files. For a file pyarrow refuses,
@@ -78,8 +78,9 @@ that fails a check is refused with an error naming the column, never read as oth
   sizes that overflow, up to 2^61 values, levels above their maximum, columns of unequal length,
   a schema nested 100,000 deep, and buffers of 200 MB and 2 GB from about 100 bytes. The reader's
   peak heap, by the runtime's own count, stays within 256 KiB and 128 bytes for each byte of the
-  file; the false buffer sizes cost at most 141 KB (Stage 3 at plain Cinch `dd48b4847`, cinchb,
-  2026-12-24). This is a list of cases, not fuzzing.
+  file (Stage 3 at Cinch
+  `078988572` with the patch series, chatg, 2026-12-24). The false buffer sizes cost at most
+  141 KB, measured on `pqnames/plain-guards` at plain `dd48b4847`. This is a list of cases, not fuzzing.
 - **A buffer for a page's values is at most 2,147,483,647 bytes** with `read-parquet`;
   `read-parquet-limit` takes the limit. It holds for each buffer, not for their sum. A column
   chunk is given 8 bytes a value, or its width where that is more, so at the default limit a chunk
@@ -92,7 +93,7 @@ judged.
 ## Proofs
 
 `run.py prove` has Stage 3 check nine claims, and refuse at least one false version of each
-([proofs/result.json](proofs/result.json): plain Cinch `dd48b4847`, cinchb, 2026-12-24). The
+([proofs/result.json](proofs/result.json): Cinch `078988572` with the patch series, chatg, 2026-12-24). The
 exact wording, with what is left out, is in `port.json` under `proofs`; what they rest on is under
 `environment`.
 
@@ -196,8 +197,10 @@ table shape: what it tells is where the time goes, not how other files will fare
 - **The compiler of record is Stage 3** at upstream with cinch-patch-series' patches, driven by
   cinch-bindings' `cinch-project`, the `$CINCH_STAGE3` and `$CINCH_PROJECT` the runner gives. The
   figures that count are its.
-- **On plain Cinch, without our patches, the reader builds with cinch-arrow's `prover/plain`
-  branch** (`7376afb`); its main needs the patches.
+- **It needs cinch-patch-series' 0013 to build.** The bounds guards compare in `I64`
+  (`i <= wrapping-sub-i64 len 4`), which plain Cinch does not take as evidence for a load. The
+  branch `pqnames/plain-guards` builds without patches, at 2.1 times the instructions for the
+  uncompressed bench file.
 - **cinch-arrow is used, never edited or copied.** Its Cinch modules are shipped by path
   from `../cinch-arrow` as they stand. A change this reader needs there goes to the session
   working in cinch-arrow, as a note.
