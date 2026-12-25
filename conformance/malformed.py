@@ -210,13 +210,14 @@ def listed(rep_bits, rep=REPEATED):
     return parquet([c], 1, schema=[{4: 'schema', 5: I32(1)}, {3: I32(REQUIRED), 4: 'g', 5: I32(1), 6: I32(3), 10: {LIST: {}}}, c['element']])
 
 
-def repeated_twice(middle, **annotation):
+def repeated_twice(middle, inner=(), **annotation):
     """One row, whose list `g` holds one group `middle`, whose own repeated field holds 7, 8 and 9;
-    `annotation` is `middle`'s."""
+    `annotation` is `middle`'s, and `inner` names a repeated group between it and the then required field."""
     body = levels(varint(1 << 1) + b'\0' + varint(2 << 1) + b'\2') + levels(varint(3 << 1) + b'\2') + le([7, 8, 9], 4)
-    c = column('x', INT32, page(body, 3, PLAIN), 3, rep=REPEATED, path=['g', middle, 'x'])
+    c = column('x', INT32, page(body, 3, PLAIN), 3, rep=REQUIRED if inner else REPEATED, path=['g', middle, *inner, 'x'])
     return parquet([c], 1, schema=[{4: 'schema', 5: I32(1)}, {3: I32(REQUIRED), 4: 'g', 5: I32(1), 6: I32(3), 10: {LIST: {}}},
-                                   {3: I32(REPEATED), 4: middle, 5: I32(1), **({10: annotation['logical']} if annotation else {})}, c['element']])
+                                   {3: I32(REPEATED), 4: middle, 5: I32(1), **({10: annotation['logical']} if annotation else {})},
+                                   *({3: I32(REPEATED), 4: name, 5: I32(1)} for name in inner), c['element']])
 
 
 def one_int(**element):
@@ -380,6 +381,7 @@ PASSED_OVER = [
 # LogicalTypes.md's third backward-compatibility rule for lists, under the names writers give the group.
 LISTS = [
     ('list-of-lists', "the specification's example: the repeated group is a LIST itself", repeated_twice('array', logical={LIST: {}})),
+    ('list-of-three-levels', 'the same, the inner LIST in the three levels writers use now', repeated_twice('array', ('list',), logical={LIST: {}})),
     ('list-of-repeated', 'a LIST whose repeated group `element` holds one repeated field', repeated_twice('element')),
     ('list-of-array', 'the same, the group named `array`', repeated_twice('array')),
 ]

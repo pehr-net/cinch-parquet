@@ -333,7 +333,8 @@ value-at d n =
       SCons kv SEnd -> TMap (field "entries" False (TStruct (fields-of (entry-fields (d - 1) kv.kids True)))) False
       _ -> TNull)
     else if is-list-group n then (case list-element n of
-      Some (c, True) -> TList (field c.el.ename False (value-at (d - 1) c))
+      -- An element that is a LIST itself goes by its own child's name, as both references name it.
+      Some (c, True) -> TList (field (if is-list-group c then (only-kid c).el.ename else c.el.ename) False (value-at (d - 1) c))
       Some (c, False) -> TList (field (only-kid c).el.ename (eq-i64 (only-kid c).el.rep 1) (type-at (d - 1) (only-kid c)))
       None -> TNull)
     else TStruct (fields-of (kid-fields (d - 1) n.kids))
