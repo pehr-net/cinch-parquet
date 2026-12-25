@@ -448,7 +448,7 @@ def reading(who, path, pq2ipc):
     mod = RUNNER
     try:
         text = mod.reference(path) if who == 'pyarrow' else mod.crate_reference(pq2ipc, path, path.with_suffix('.arrow'))
-    except Exception as e:  # noqa: BLE001 -- any refusal is what is being asked
+    except Exception as e:
         print(f'{type(e).__name__}: {e}')
         return 2
     print(text, end='')
@@ -469,7 +469,7 @@ def main():
         ok_file, bad_file = where / f'{name}.good.parquet', where / f'{name}.parquet'
         ok_file.write_bytes(good)
         bad_file.write_bytes(crafted)
-        ref = lambda who, f: run([sys.executable, '-I', __file__, '--read', who, str(f), pq2ipc])  # noqa: E731
+        ref = lambda who, f: run([sys.executable, '-I', __file__, '--read', who, str(f), pq2ipc])
         ran = run([pqread, str(bad_file)])
         code, said, text, _ = ran
         used, over = heap(ran, crafted)
@@ -524,10 +524,12 @@ def main():
         done, read = list(pool.map(one, CASES)), list(pool.map(same, alike))
     rows, bad = [line for lines, _ in done for line in lines], sum(failed for _, failed in done)
     if not observe:
+        RUNNER.leave(report, 'crafted-refused', len(CASES) - bad, len(CASES))
         rows.append(f'{len(CASES) - bad} of {len(CASES)} malformed files refused with their reason, their well-formed twins read as pyarrow or the specification has them')
         rows += [line for lines, _ in read for line in lines]
         misread = sum(failed for _, failed in read)
         rows.append(f'{len(alike) - misread} of {len(alike)} files read as the specification says: {len(PASSED_OVER)} annotations passed over, {len(LISTS)} lists')
+        RUNNER.leave(report, 'crafted-read', len(alike) - misread, len(alike))
         bad += misread
     text = '\n'.join(rows) + '\n'
     (report / ('malformed-before.txt' if observe else 'malformed-files.txt')).write_text(text)

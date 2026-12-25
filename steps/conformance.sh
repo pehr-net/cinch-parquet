@@ -5,7 +5,7 @@
 # bit for bit), conformance/malformed.py (whole files with one crafted field, refused with their
 # reason) and tests/malformed.cinch (pages and footers that must be refused). The report directory
 # is packed into PORT_OUT for the driver to unpack into scratch/conformance/ (port.json, step
-# "conformance"). Argument: the optimisation level (2).
+# "conformance"), and the counts go to conformance/result.json (conformance/result.py). Argument: the optimisation level (2).
 set -o pipefail
 . steps/env.sh
 opt=${1:-2}
@@ -25,5 +25,6 @@ python3 -I conformance/write.py "$PROGRAMS/pqwrite" "$TESTING_SRC/data" report "
 python3 -I conformance/malformed.py "$PROGRAMS/pqread" report "$COMPETITORS/release/pq2ipc" || code=$?
 bash steps/stage3.sh "$opt" | tail -20 | tee report/malformed.txt || code=$?
 "$PROGRAMS/bitcheck" "$TESTING_SRC/data/alp_extended.zstd.parquet" 2>&1 | tee report/bitcheck.txt || code=$?
+python3 -I conformance/result.py report "$PORT_OUT/result.json" || code=$?
 tar -czf "$PORT_OUT/report.tar.gz" -C report .
 exit $code

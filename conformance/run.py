@@ -37,6 +37,9 @@ import sys
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))  # -I leaves this directory off
+from result import counted as leave
+
 
 BYTES = 5 << 30   # a reading's memory
 COUNTED = 84      # the files a reference reads at the pinned parquet-testing commit
@@ -217,7 +220,7 @@ def reading(path, scratch, pq2ipc=None):
         else:
             for line in table_lines(pq.read_table(path)):
                 sys.stdout.write(line + '\n')
-    except Exception as e:  # noqa: BLE001 -- any refusal is what is being asked
+    except Exception as e:
         sys.stdout.seek(0)
         sys.stdout.truncate()
         print(f'{type(e).__name__}: {str(e)[:100]}')
@@ -266,7 +269,7 @@ def main():
         else:
             safe = name.replace('/', '__')
             mine, right = ours.rename(report / f'{safe}.ours').read_text(errors='replace'), theirs.rename(report / f'{safe}.theirs').read_text()
-            body = lambda s: [ln for ln in s.splitlines() if not ln.startswith('field ')]  # noqa: E731
+            body = lambda s: [ln for ln in s.splitlines() if not ln.startswith('field ')]
             if body(mine) == body(right):
                 outcome, detail = 'values', first_difference(mine, right, judge)
             else:
@@ -291,6 +294,7 @@ def main():
     rows.append(f'the most memory one reading held: {resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024:.0f} MB')
     text = '\n'.join(rows) + '\n'
     (report / 'summary.txt').write_text(text)
+    leave(report, 'read', counts.get('pass', 0), max(counted, COUNTED))
     print(text, end='')
     return 0 if whole else 1
 

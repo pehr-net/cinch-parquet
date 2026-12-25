@@ -20,7 +20,8 @@ import resource
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))  # -I leaves this directory off
-from run import DOCUMENTED, first_difference, head_of, reference_into, same, text_into  # noqa: E402
+from run import DOCUMENTED, first_difference, head_of, reference_into, same, text_into
+from result import counted
 
 WRITTEN = 212   # at the pinned parquet-testing commit: 53 files in four codecs
 CODECS = {0: 'none', 1: 'snappy', 2: 'gzip', 7: 'lz4_raw'}
@@ -142,6 +143,7 @@ def main():
         left.unlink(missing_ok=True)
     text = '\n'.join(rows) + '\n'
     (report / 'write-summary.txt').write_text(text)
+    counted(report, 'written', counts.get('pass', 0), max(written, WRITTEN))
     print(text, end='')
     return 0 if whole else 1
 

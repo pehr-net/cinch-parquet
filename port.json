@@ -74,7 +74,7 @@
    ]
   },
   "conformance": {
-   "help": "the reader and the writer on every parquet-testing file, against pyarrow; the report into scratch/conformance/; argument: the optimisation level (2)",
+   "help": "the reader and the writer on every parquet-testing file, against pyarrow; the report into scratch/conformance/, the counts into conformance/result.json; argument: the optimisation level (2)",
    "sandbox": "build",
    "script": "steps/conformance.sh",
    "bring_back": [
@@ -82,6 +82,11 @@
      "from": "report.tar.gz",
      "to": "scratch/conformance",
      "as": "tar"
+    },
+    {
+     "from": "result.json",
+     "to": "conformance/result.json",
+     "as": "file"
     }
    ]
   },
