@@ -115,6 +115,28 @@ that fails a check is refused with an error naming the column, never read as oth
 What pyarrow and the Rust crate do with the same files is in the conformance report and is not
 judged.
 
+## From Rust and Python
+
+The reader is built as a Python wheel and a Rust crate ([docs/package-readme.md](docs/package-readme.md)
+is their page). Neither is on PyPI or crates.io yet; `run.py exports` builds both and calls them.
+
+| Export | What it gives |
+| --- | --- |
+| `to_arrow_ipc(input, max_buffer)` | The whole file as the bytes of an Arrow IPC file, a record batch for each row group |
+| `refusal(input, max_buffer)` | Why a file is refused, as text; empty when it is read |
+
+`max_buffer` is `read-parquet-limit`'s limit, which nothing in the file raises; a negative one asks
+for `read-parquet`'s default. A refusal is an `Err` in Rust and an exception in Python, with a code:
+1 for a footer this reader cannot use, 2 for a column.
+
+What the `parquet` crate and pyarrow offer and this does not:
+
+- reading some columns or some row groups, a batch at a time, or from an open file or a stream. The
+  caller holds the whole file in memory, and the table comes back as a copy;
+- the metadata, schema or statistics alone, without the values;
+- the writer, which only a program in Cinch can call today;
+- the arrays in place through Arrow's C data interface, without the copy.
+
 ## Proofs
 
 `run.py prove` has Stage 3 check nine claims, and refuse at least one false version of each
@@ -268,13 +290,15 @@ does with it today.
 
 | Path | What |
 | --- | --- |
-| `parquet/` | The reader: `thrift` (compact protocol), `meta` (footer and page headers), `schema` (the schema tree and its Arrow types), `rle` (levels, bit-packing, DELTA_BINARY_PACKED), `alp` (ALP's vectors to floats), `codec` (decompression), `column` (a column chunk's pages to levels and values), `assemble` (levels to Arrow arrays), `read` (`read-parquet`), `load` (a file into memory), `bytes` (little-endian loads and stores) |
+| `parquet/` | The reader: `thrift` (compact protocol), `meta` (footer and page headers), `lists` (a `map` that keeps no stack), `schema` (the schema tree and its Arrow types), `rle` (levels, bit-packing, DELTA_BINARY_PACKED), `alp` (ALP's vectors to floats), `codec` (decompression), `column` (a column chunk's pages to levels and values), `assemble` (levels to Arrow arrays), `read` (`read-parquet`), `load` (a file into memory), `bytes` (little-endian loads and stores) |
 | `parquet/write.cinch` | The writer: `write-parquet`, Thrift's compact protocol written, pages and the footer |
 | `pqread.cinch`, `conformance/run.py` | The conformance reader, and the run that compares it with pyarrow |
 | `pqwrite.cinch`, `conformance/write.py` | The writer's probe (read a file, write it back), and the run that has pyarrow read what it wrote |
 | `bitcheck.cinch` | Compares a file's FLOAT and DOUBLE columns with the first of their type, bit for bit (part of the `conformance` step) |
 | `proofs/` | `metadata-check`, `pages-check` and `values-check`, the programs whose Stage 3 builds discharge the claims; `false/`, wrong versions that must be refused; `result.json`, the last `prove` run |
 | `conformance/malformed.py`, `tests/malformed.cinch` | The crafted files, and crafted pages given to the decoders directly |
+| `cinch-parquet.cinch`, `package.toml` | The exports, and what the wheel and the crate say of themselves |
+| `pqipc.cinch`, `conformance/route_cases.py`, `conformance/routes/` | One file as Arrow IPC, by which pyarrow judges the exports' answers; the cases' maker, and the cases |
 | `profile.cinch` | Reads a file `K` times and nothing else, for a profiler (the `profile` step) |
 | `compare.cinch`, `bench/` | The bench: `pages` (decompression alone), `routes` (the crate and pyarrow as the routes call them), `make.py` (the files), `compare.py` (medians and the record), `record.py` (a copy of the maintainers' tooling) |
 | `competitors/` | The plain Rust around the `parquet` crate that the routes' bridge builds in, and `pq2ipc`, the crate as conformance's second judge; built on the VM only |
