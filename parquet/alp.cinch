@@ -18,7 +18,7 @@
 
 -- `data-bytes`, not `bytes`: the selection from parquet/bytes also binds `bytes/`.
 import data/bytes as data-bytes
-import parquet/bytes (copy-into, last4, last8, le16-at, le32-at, le64-at, nat-of, u8-at)
+import parquet/bytes (copy-into, le16-at, le32-at, le64-at, nat-of, u8-at)
 import parquet/rle (sign32, unpack-bits-wide)
 
 export alp-decode, add-frame32, add-frame64, bit-bytes, pow10-f32, pow10-inv-f32, pow10-f64, pow10-inv-f64, vector-count
@@ -99,8 +99,7 @@ floats src base bw frame up down dst o j k =
     else
       let i = add-frame32 (unpack-bits-wide src base bw j) frame in
       let x = mul-f32 (mul-f32 (i64-to-f32 i) up) down in
-      let dst-last4 = last4 dst in
-      let _ = if 0 <= o && o <= dst-last4 then data-bytes/store-le32-at dst o (f32-bits x) else () in
+      let _ = if 0 <= o && o <= wrapping-sub-i64 (data-bytes/len-i64 dst) 4 then data-bytes/store-le32-at dst o (f32-bits x) else () in
       floats src base bw frame up down dst (wrapping-add-i64 o 4) (wrapping-add-i64 j 1) (k - 1)
 
 -- | Values `j` onward of a DOUBLE vector, into the bytes of `dst` from `o`.
@@ -110,8 +109,7 @@ doubles src base bw frame up down dst o j k =
     else
       let i = add-frame64 (unpack-bits-wide src base bw j) frame in
       let x = mul-f64 (mul-f64 (i64-to-f64 i) up) down in
-      let dst-last8 = last8 dst in
-      let _ = if 0 <= o && o <= dst-last8 then data-bytes/store-le64-at dst o (f64-bits x) else () in
+      let _ = if 0 <= o && o <= wrapping-sub-i64 (data-bytes/len-i64 dst) 8 then data-bytes/store-le64-at dst o (f64-bits x) else () in
       doubles src base bw frame up down dst (wrapping-add-i64 o 8) (wrapping-add-i64 j 1) (k - 1)
 
 -- | Exceptions `j` onward over the vector of `len` values at `o`, their bits as stored; False

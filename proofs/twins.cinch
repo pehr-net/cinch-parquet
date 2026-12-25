@@ -5,7 +5,6 @@
 
 import data/bytes as bytes
 import data/nat as nat
-import parquet/bytes (last4, last8)
 
 export byte-at, copy, alloc-size, nat-of, depth, bits-at, put, put-f32, entry-at, times, run-take
 
@@ -38,27 +37,22 @@ depth d t = if d == 0 then 0 else if eq-i64 t 12 then d - 1 else d
 -- | pages-bounds/packed-word.
 bits-at: Bytes -> I64 -> I64
 bits-at src i =
-  let src-last8 = last8 src in
-  if 0 <= i && i <= src-last8 then wrapping-u64-to-i64 (bytes/load-le64-at src i) else 0
+  if 0 <= i && i <= wrapping-sub-i64 (bytes/len-i64 src) 8 then wrapping-u64-to-i64 (bytes/load-le64-at src i) else 0
 
 -- | pages-bounds/slot-store.
 put: Bytes -> I64 -> I64 -> Unit
-put dst i v =
-  let dst-last4 = last4 dst in
-  if 0 <= i && i <= dst-last4 then bytes/store-le32-at dst i (wrapping-i64-to-u32 v) else ()
+put dst i v = if 0 <= i && i <= wrapping-sub-i64 (bytes/len-i64 dst) 4 then bytes/store-le32-at dst i (wrapping-i64-to-u32 v) else ()
 
 -- | pages-bounds/alp-store.
 put-f32: Bytes -> I64 -> F32 -> Unit
-put-f32 dst o x =
-  let dst-last4 = last4 dst in
-  if 0 <= o && o <= dst-last4 then bytes/store-le32-at dst o (f32-bits x) else ()
+put-f32 dst o x = if 0 <= o && o <= wrapping-sub-i64 (bytes/len-i64 dst) 4 then bytes/store-le32-at dst o (f32-bits x) else ()
 
 -- | pages-bounds/dictionary-entry.
 entry-at: Bytes -> I64 -> I64 -> U64
 entry-at dv dn i =
   let at = wrapping-mul-i64 i 8 in
-  let dv-last8 = last8 dv in
-  if dn <= i || at < 0 || dv-last8 < at then wrapping-i64-to-u64 0 else bytes/load-le64-at dv at
+  let nd = bytes/len-i64 dv in
+  if dn <= i || at < 0 || wrapping-sub-i64 nd 8 < at then wrapping-i64-to-u64 0 else bytes/load-le64-at dv at
 
 -- | runs-no-overflow/product-unbounded.
 times: I64 -> I64 -> I64

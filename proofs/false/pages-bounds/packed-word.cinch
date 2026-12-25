@@ -1,21 +1,10 @@
 -- | False bounds: parquet/rle's `bits-at` with its limit one byte too loose, so an eight-byte
 -- load may pass the page's end.
 import data/bytes as bytes
-import data/nat as nat
-
--- | The last position with 7 bytes after it, one too many for the load.
-last7: (b: Bytes) -> { lim: I64 | lim + 7 <= bytes/len-i64 b }
-last7 b =
-  let n = bytes/len-i64 b in
-  if 7 <= n then
-      let lim-n = nat/from-i64 n - 7 in
-      nat/to-i64 lim-n
-    else -7
 
 bits-at: Bytes -> I64 -> I64
 bits-at src i =
-  let lim = last7 src in
-  if 0 <= i && i <= lim then wrapping-u64-to-i64 (bytes/load-le64-at src i) else 0
+  if 0 <= i && i <= wrapping-sub-i64 (bytes/len-i64 src) 7 then wrapping-u64-to-i64 (bytes/load-le64-at src i) else 0
 
 main: [IO] Int
 main = if eq-i64 (bits-at (bytes/new 16) 1) 0 then 0 else 1

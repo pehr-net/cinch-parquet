@@ -28,7 +28,7 @@ import data/bytes as data-bytes
 import data/list (elem)
 import data/nat as nat
 import data/string as string
-import parquet/bytes (copy-into, last4, last8, le32-at, le64-at, set-le32, set-le64, set-u8, times-within, u8-at)
+import parquet/bytes (copy-into, le32-at, le64-at, set-le32, set-le64, set-u8, times-within, u8-at)
 import parquet/column (Leaf)
 import parquet/meta (Element)
 import parquet/schema (first-leaf, is-list-group, is-map-group, list-element, node-type, only-kid, SCons, SEnd, SNode, SNodes)
@@ -154,8 +154,7 @@ list-offsets l e r e2 r2 n =
   -- inline store, friction 43: back to the helper once patched
   let put-i = (wrapping-mul-i64 4 n) in
   let put-v = total in
-  let offs-last4 = last4 offs in
-  let _ = if 0 <= put-i && put-i <= offs-last4 then data-bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
+  let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (data-bytes/len-i64 offs) 4 then data-bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
   offs
 
 offsets-go: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> I64
@@ -338,8 +337,7 @@ offsets-of defs reps md mr e r loffs offs i o v k =
       -- inline store, friction 43: back to the helper once patched
       let put-i = o in
       let put-v = (le32-at loffs v2) in
-      let offs-last4 = last4 offs in
-      let _ = if 0 <= put-i && put-i <= offs-last4 then data-bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
+      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (data-bytes/len-i64 offs) 4 then data-bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
       offsets-of defs reps md mr e r loffs offs (wrapping-add-i64 i 1) (wrapping-add-i64 o 4) v2 (k - 1)
     else offsets-of defs reps md mr e r loffs offs (wrapping-add-i64 i 1) o v (k - 1)
 
@@ -390,13 +388,11 @@ spread-go l e r c out i s v k =
           let _ = if eq-i64 c.mode 0 && eq-i64 w 4 then
                     let x = le32-at l.vals (wrapping-mul-i64 v 4) in
                     let o = wrapping-mul-i64 s 4 in
-                    let out-last4 = last4 out in
-                    if 0 <= o && o <= out-last4 then data-bytes/store-le32-at out o (wrapping-i64-to-u32 x) else ()
+                    if 0 <= o && o <= wrapping-sub-i64 (data-bytes/len-i64 out) 4 then data-bytes/store-le32-at out o (wrapping-i64-to-u32 x) else ()
                   else if eq-i64 c.mode 0 && eq-i64 w 8 then
                     let x = le64-at l.vals (wrapping-mul-i64 v 8) in
                     let o = wrapping-mul-i64 s 8 in
-                    let out-last8 = last8 out in
-                    if 0 <= o && o <= out-last8 then data-bytes/store-le64-at out o (wrapping-i64-to-u64 x) else ()
+                    if 0 <= o && o <= wrapping-sub-i64 (data-bytes/len-i64 out) 8 then data-bytes/store-le64-at out o (wrapping-i64-to-u64 x) else ()
                   else put l c out s v in
           spread-go l e r c out (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) (wrapping-add-i64 v 1) (k - 1)
         else spread-go l e r c out (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) v (k - 1)
@@ -432,8 +428,7 @@ sign-fill out at ow x =
   -- inline store, friction 43: back to the helper once patched
   let put-i = at in
   let put-v = x in
-  let out-last8 = last8 out in
-  let _ = if 0 <= put-i && put-i <= out-last8 then data-bytes/store-le64-at out put-i (wrapping-i64-to-u64 put-v) else () in
+  let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (data-bytes/len-i64 out) 8 then data-bytes/store-le64-at out put-i (wrapping-i64-to-u64 put-v) else () in
   fill-byte out (wrapping-add-i64 at 8) (if x < 0 then 255 else 0) (nat-of (wrapping-sub-i64 ow 8))
 
 fill-byte: Bytes -> I64 -> I64 -> Nat -> Unit

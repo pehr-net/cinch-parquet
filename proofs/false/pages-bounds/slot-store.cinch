@@ -1,12 +1,9 @@
 -- | False bounds: the four-byte store of parquet/rle's `unpack-u32` without its lower limit, so
 -- a slot before the output may be written.
 import data/bytes as bytes
-import parquet/bytes (last4)
 
 put: Bytes -> I64 -> I64 -> Unit
-put dst i v =
-  let dst-last4 = last4 dst in
-  if i <= dst-last4 then bytes/store-le32-at dst i (wrapping-i64-to-u32 v) else ()
+put dst i v = if i <= wrapping-sub-i64 (bytes/len-i64 dst) 4 then bytes/store-le32-at dst i (wrapping-i64-to-u32 v) else ()
 
 main: [IO] Int
 main = let _ = put (bytes/new 16) 4 7 in 0
