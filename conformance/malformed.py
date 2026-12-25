@@ -183,6 +183,15 @@ def siblings(second):
                     column('y', INT32, page(ones[1], second, PLAIN), second, path=['g', 'y'])], 3, group='g')
 
 
+def list_beside(logical):
+    """One row, whose list `g` in the usual three levels holds 7, 8 and 9: the converted type LIST, and
+    `logical` beside it."""
+    body = levels(varint(1 << 1) + b'\0' + varint(2 << 1) + b'\1') + levels(varint(3 << 1) + b'\1') + le([7, 8, 9], 4)
+    c = column('x', INT32, page(body, 3, PLAIN), 3, path=['g', 'list', 'x'])
+    return parquet([c], 1, schema=[{4: 'schema', 5: I32(1)}, {3: I32(REQUIRED), 4: 'g', 5: I32(1), 6: I32(3), 10: {logical: {}}},
+                                   {3: I32(REPEATED), 4: 'list', 5: I32(1)}, c['element']])
+
+
 def annotated(ptype, **element):
     """Four values of an INT32 or INT64 column, its element with a logical or converted type."""
     return parquet([column('x', ptype, page(le([1, 2, 3, 4], 4 * ptype), 4, PLAIN), 4, **element)], 4)
@@ -384,12 +393,14 @@ LISTS = [
     ('list-of-lists', "the specification's example: the repeated group is a LIST itself", repeated_twice('array', logical={LIST: {}})),
     ('list-of-repeated', 'a LIST whose repeated group `element` holds one repeated field', repeated_twice('element')),
     ('list-of-array', 'the same, the group named `array`', repeated_twice('array')),
+    ('list-beside-unknown', 'the converted type LIST beside a logical type that is not known, 9', list_beside(9)),
 ]
 # What a file reads as where pyarrow 23 refuses it, by the specification's text. The crate reads the two
 # lists as lists of lists, without the group between. -5 in 17 bytes, one more than pyarrow takes, is
 # the `fb` and fifteen `ff` of Arrow's 16, low byte first. The third rule makes the repeated group
 # itself the element, required, and the repeated field in it a list of its own.
 STATED = {
+    'list-beside-unknown': 'field g: list<x: int32 not null> not null rows 1 column g [7, 8, 9]',
     'decimal-value': 'field x: decimal128(38, 0) not null rows 1 column x "dfb' + 'ff' * 15 + '"',
     **{name: f'field g: list<{group}: struct<x: list<x: int32 not null> not null> not null> not null '
              'rows 1 column g [{"x": [7, 8, 9]}]' for name, group in (('list-of-repeated', 'element'), ('list-of-array', 'array'))},

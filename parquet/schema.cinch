@@ -19,8 +19,8 @@
 --
 -- An annotation this reader does not know, or knows on another physical type only, is passed
 -- over with the converted type beside it, and the column read as its physical type, as
--- LogicalTypes.md asks ("Unsupported Logical Types"). The converted type is read only where
--- there is no logical type. What the specification calls an error is one: `schema-fault`.
+-- LogicalTypes.md asks ("Unsupported Logical Types"). The converted type of a column is read only
+-- where there is no logical type; a group's also beside one that is neither LIST nor MAP. What the specification calls an error is one: `schema-fault`.
 
 import arrow/array (ArrowType, Field, field, fields-of, Micro, Milli, Nano, TBinary, TBool, TDate, TDecimal, TFixedBinary, TFloat, TimeUnit, TInt, TList, TMap, TNull, TStruct, TTime, TTimestamp, TUtf8)
 import data/string as string
@@ -120,6 +120,14 @@ converted-id e = case e.logical of
   Some _ -> -1
   None -> e.converted
 
+-- | A group's converted type, -1 beside the logical type LIST or MAP, which decides alone. Beside any
+-- other it counts: a group has no physical type to fall back on, and the converted type is what a
+-- writer of a newer annotation leaves for the readers that do not know it.
+group-converted: Element -> I64
+group-converted e =
+  let id = logical-id e in
+  if eq-i64 id 2 || eq-i64 id 3 then -1 else e.converted
+
 logical-args: Element -> TFields
 logical-args e = case e.logical of
   Some fs -> pair-snd (union-variant fs)
@@ -138,10 +146,10 @@ pair-snd p = case p of
 -- list of keys, as pyarrow reads it.
 is-list-group: SNode -> Bool
 is-list-group n = n.el.ptype < 0 && eq-i64 (leaves-direct n.kids 0) 1
-  && (eq-i64 (converted-id n.el) 3 || eq-i64 (logical-id n.el) 3 || (is-map-annotated n && eq-i64 (leaves-direct (only-kid n).kids 0) 1))
+  && (eq-i64 (group-converted n.el) 3 || eq-i64 (logical-id n.el) 3 || (is-map-annotated n && eq-i64 (leaves-direct (only-kid n).kids 0) 1))
 
 is-map-annotated: SNode -> Bool
-is-map-annotated n = eq-i64 (converted-id n.el) 1 || eq-i64 (converted-id n.el) 2 || eq-i64 (logical-id n.el) 2
+is-map-annotated n = eq-i64 (group-converted n.el) 1 || eq-i64 (group-converted n.el) 2 || eq-i64 (logical-id n.el) 2
 
 -- | A group annotated MAP (converted 1 or 2, logical 2) whose one child is a
 -- repeated group of a key and perhaps a value.

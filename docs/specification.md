@@ -29,7 +29,7 @@ is named.
 | BYTE_STREAM_SPLIT | One stream for each byte of a value | `column` |
 | ALP | Mode and integer encoding 0, vectors of 2^3 to 2^15, offsets, exceptions bit for bit, the two multiplications in the column's precision, powers of ten as written bits | `alp` |
 | Compression | Snappy, gzip with any number of members, Zstandard and LZ4_RAW, each without framing; a page comes to exactly its stated size | `codec` |
-| Annotations | One not known, or on another physical type than its own, is passed over with the converted type beside it (seven files, `PASSED_OVER`); a converted type counts only where there is no logical type | `schema` |
+| Annotations | One not known, or on another physical type than its own, is passed over with the converted type beside it (seven files, `PASSED_OVER`); a column's converted type counts only where there is no logical type, a group's also beside one that is neither LIST nor MAP, which leaves it nothing else to go by (`list-beside-unknown`; parquet-testing's `finite_vector` files) | `schema` |
 | Decimals | Precision 1 or more and within the physical type, scale from 0 to the precision, else an error (`decimal-precision` and four more); big-endian in byte arrays | `schema`, `assemble` |
 | Lists and maps | The five compatibility rules for lists (`LISTS` has the third, which pyarrow 23 refuses), names not enforced, `MAP_KEY_VALUE` as `MAP` | `schema` |
 | UNKNOWN | Always null: a value in such a column is an error (`null-column-value`) | `assemble` |
@@ -37,10 +37,8 @@ is named.
 
 ## Rules broken until this reading, now fixed
 
-Each fix has a test beside it. The crafted ones have run once, on Cinch `dd48b4847` without the
-patch series, and the reader's fixes, a1 to a9, held; the writer's, a10, is tested with the corpus,
-which has not been run since. Three of the tests wanted pyarrow's reading of a valid file it refuses, and
-now state the reading themselves; they have not been run since.
+Each fix has a test beside it: a crafted file for a1 to a9 (`conformance/malformed.py`), the corpus
+written back for a10 (`conformance/write.py`).
 
 - **a1.** A repeated run's value was kept whole, so a definition level of 3 passed where the most is 1
   and the row read as a value of 0 that is not in the file. A run of such a value now does not decode.
