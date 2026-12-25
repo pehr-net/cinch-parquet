@@ -47,7 +47,7 @@ from result import counted as leave
 
 BYTES = 5 << 30   # a reading's memory
 COUNTED = 84      # the files a reference reads at the pinned parquet-testing commit
-PARTS = 0         # those of them read again for some of their columns
+PARTS = 46        # those of them read again for some of their columns
 ROWS = 1 << 16    # how many rows of a flat column are made into Python values at a time
 
 

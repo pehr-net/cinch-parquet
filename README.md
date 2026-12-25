@@ -33,11 +33,13 @@ writers beyond those named, fuzzing, and memory for all of a file's buffers toge
 | Writer: flat columns (booleans, integers of 8 to 64 bits, floats, date32, timestamps, strings, binaries), nullable or not, PLAIN values and RLE definition levels, one page per column chunk and one row group per batch; uncompressed, Snappy, gzip, LZ4 raw | Written | pyarrow reads every written file as it reads the original (below) |
 | Writer: nested types, decimals, half floats, dictionary and delta encodings, several pages a chunk, statistics; Zstandard | Next | Zstandard waits for a sound compressor: other decoders refuse frames from the one in Cinch's standard library (friction 49) |
 | Reader: text is valid UTF-8, or the file is refused | Written | Four crafted files, each beside a well-formed twin ("Malformed files and limits") |
+| Reader: chosen top-level columns, by name, the others' pages left unread (`read-parquet-columns`) | Written | 46 files read again for every other column, against pyarrow's reading of the same |
 | Reader: a limit on a whole read, as an option | Later | Today's limit is of one buffer, so a file of many small chunks can take many times it ("Malformed files and limits") |
 | Benchmarks against the `parquet` crate and pyarrow | Written | "Speed" |
 
 **Conformance: all 84 parquet-testing files that a reference reads give the same schema and the
 same values here** (`run.py conformance`; 102 files at parquet-testing `dd09f358`; cinch-arrow `3ed785c`),
+46 of them read again for some of their columns alone give what pyarrow gives for those,
 and all 212 files and codecs written read back the same in pyarrow. The counts, crafted files
 included, are in [conformance/result.json](conformance/result.json).
 `conformance/run.py` reads each file with `pqread` and with a reference, and compares their
