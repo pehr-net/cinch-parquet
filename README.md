@@ -7,10 +7,17 @@ codec Cinch's standard library decodes, and nested data (lists, maps, structs) a
 definition and repetition levels. A writer writes flat tables back. It is one of the
 Cinch Ports, the first of our three Cinch projects (cinch-arrow's README, "Three projects").
 
-**An independent implementation, owned by Pehr Anderson.** It is written from the Parquet
-format specification (apache/parquet-format) and checked against Apache's own test files; it
-is not affiliated with or endorsed by the Apache Software Foundation, the Parquet or Arrow
-projects, or the Cinch project. Where this reader and the format disagree, the bug is ours.
+**An independent implementation, owned by Pehr Anderson.** No source of another Parquet
+implementation was opened while it was written ([NOTICE](NOTICE) says what it was written from). It
+is checked against Apache's own test files; it is not affiliated with or endorsed by the Apache
+Software Foundation, the Parquet or Arrow projects, or the Cinch project. Where this reader and the
+format disagree, the bug is ours.
+
+**Known faults: do not rely on this version for data that matters.** Reading the code against the
+format's specification found cases it can read wrongly without an error: a definition level above the
+maximum in a repeated run, `BIT_PACKED` levels, a column chunk that starts inside a row, decimals longer
+than Arrow's type, unknown time units, and a column chunk stored in another file. The writer
+leaves out some converted types the specification requires. Repairs are written and not yet tested.
 
 ## What works
 
