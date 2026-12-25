@@ -283,3 +283,30 @@ does with it today.
 | `upstream.json` | The third-party pins (parquet-format, parquet-testing), each with its licence and the modules it informs; bench records carry them |
 | `docs/specification.md` | The format's rules: followed, read loosely, left out, and what was chosen where it is silent |
 | `scratch/` | A run's leavings, ignored by git |
+
+## Feature coverage
+
+<!-- coverage:begin -->
+Counted by feature, so roughly, against the Rust crate parquet 60.2.0, and pyarrow 25.0.1's parquet module where it has more: 150 public features.
+
+| | of all features |
+|---|---|
+| Code | 47% (71 of 150) |
+| Tests | 40% (61 of 150) |
+| Proved in bounds | 12% (18 of 150) |
+| Proved never to trap | 0% (0 of 150) |
+| Proved to end | 0% (0 of 150) |
+| Proved right | 0% (0 of 150) |
+
+Code: we have it, for a program in Cinch; what Rust and Python can call is said elsewhere on this page. Tests: its answers were compared with the reference or an official test set. The three proofs of safety are counted apart: in bounds (every read and write by index stays inside its buffer), never to trap, and always to end. All three hold of 0% (0 of 150), which is the one figure the results page gives. Proved right: that it gives the right answer is proved. A function with no read by index, or nothing that can trap, is ticked only where a claim covers it, and a type or a constant has nothing to prove and is not. Computed from the committed list and results, never typed in.
+
+**Not written yet:** `read encoding: BIT_PACKED, levels of older files`, `read codec: BROTLI`, `read codec: LZO`, `read page: checksums checked`, `read file: the Arrow schema stored with it`, `read file: statistics of a column chunk`, `read file: size statistics`, `read file: column and offset indexes`, `read file: Bloom filters`, `read file: encrypted footers and columns`, `reader option: chosen row groups`, `reader option: chosen columns`, `reader option: chosen rows, offset and limit`, `reader option: batches of a chosen size`, `reader option: a filter on values`, `reader option: from a file in parts, or a stream, without all of it in memory`, `reader option: asynchronous reading`, `reader option: row by row, without Arrow`, `reader option: several threads`, `reader option: a schema given by the caller`, `reader option: string and binary views, large types, dictionaries kept`, `reader option: INT96 in a chosen unit`, `reader option: columns made while reading, such as row numbers`, `reader option: limits on the footer's strings and lists`, `reader option: metadata read once and given back`, `reader option: a dataset of many files`, `write type: FIXED_LEN_BYTE_ARRAY`, `write type: INT96`, `write type: TIME`, `write type: DECIMAL`, `write type: FLOAT16`, `write type: UNKNOWN (null)`, `write type: UUID, JSON, BSON, INTERVAL`, `write type: VARIANT`, `write type: GEOMETRY and GEOGRAPHY`, `write type: large, view and dictionary arrays`, `write type: STRUCT`, `write type: LIST`, `write type: MAP`, `write encoding: RLE_DICTIONARY`, `write encoding: RLE, booleans`, `write encoding: DELTA_BINARY_PACKED`, `write encoding: DELTA_LENGTH_BYTE_ARRAY`, `write encoding: DELTA_BYTE_ARRAY`, `write encoding: BYTE_STREAM_SPLIT`, `write codec: ZSTD`, `write codec: BROTLI`, `write codec: LZ4, as Hadoop frames it`, `write page: data page v2`, `write page: dictionary page`, `write page: checksums`, `writer option: a codec or encoding for each column`, `writer option: the codec's level`, `writer option: batch by batch, into an open file`, `writer option: rows or bytes in a row group`, `writer option: rows or bytes in a page`, `writer option: the size of a dictionary`, `writer option: the format's version`, `writer option: statistics`, `writer option: size statistics`, `writer option: column and offset indexes`, `writer option: Bloom filters`, `writer option: sorting columns`, `writer option: key-value metadata`, `writer option: the Arrow schema stored with it`, `writer option: timestamps in a chosen unit`, `writer option: several threads`, `writer option: encryption`, `writer option: pages cut by content`, `writer option: asynchronous writing`, `writer option: files of a partitioned dataset`, `writer option: a metadata file for many files`, `writer option: the writer's name in created_by`, `writer option: a ratio below which a v2 page stays uncompressed`.
+
+**Partly written, and counted as not written:**
+
+- `read type: UUID`: read as 16 bytes, without Arrow's UUID type
+- `read type: INTERVAL`: read as 12 bytes, not as months, days and milliseconds
+- `read type: VARIANT`: read as its groups and bytes, not as values
+- `read type: GEOMETRY and GEOGRAPHY`: read as bytes, without their coordinate system
+- `read file: key-value metadata, given to the caller`: in the footer as decoded, not in the table read-parquet gives
+<!-- coverage:end -->
