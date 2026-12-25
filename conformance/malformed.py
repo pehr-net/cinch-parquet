@@ -24,10 +24,13 @@ import os
 import pathlib
 import re
 import resource
+import signal
 import subprocess
 import sys
 
-SECONDS, BYTES, AT_ONCE = 8, 3 << 30, 2
+# A program's processor time, its memory and how many run at once; STALLED is by the clock, and long,
+# because a busy machine is not the reader's fault.
+SECONDS, BYTES, AT_ONCE, STALLED = 8, 3 << 30, 2, 120
 # The most live heap pqread may reach on a file, by the runtime's own count (CINCH_ALLOC_STATS),
 # which has every buffer in it, touched or not: FLAT, and PER_BYTE for each byte of the file.
 FLAT, PER_BYTE = 256 << 10, 128
@@ -398,19 +401,24 @@ STATED = {
 OURS_ONLY = {'byte-array-offsets', 'wide-nulls'}
 
 
+def limited():
+    resource.setrlimit(resource.RLIMIT_AS, (BYTES, BYTES))
+    resource.setrlimit(resource.RLIMIT_CPU, (SECONDS, SECONDS + 1))
+
+
 def run(argv):
     """(exit status, first 200 characters of what it said, all of its output, the peak of its live
     heap in bytes where it is a Cinch program)."""
     try:
-        r = subprocess.run(argv, capture_output=True, timeout=SECONDS, check=False, env={**os.environ, 'CINCH_ALLOC_STATS': '1'},
-                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (BYTES, BYTES)))
+        r = subprocess.run(argv, capture_output=True, timeout=STALLED, check=False, env={**os.environ, 'CINCH_ALLOC_STATS': '1'},
+                           preexec_fn=limited)
     except subprocess.TimeoutExpired:
-        return None, f'still running after {SECONDS} s', '', None
+        return None, f'still running after {STALLED} s', '', None
     out, err = r.stdout.decode('utf-8', 'replace'), r.stderr.decode('utf-8', 'replace')
     stats = re.search(r'^cinch-alloc: .*\bpeak=(\d+).*\n?', err, re.MULTILINE)
     said = (out or (err.replace(stats[0], '') if stats else err)).strip()
     if r.returncode < 0:
-        said = f'stopped by signal {-r.returncode}'
+        said = f'stopped by signal {-r.returncode}' + (f': {SECONDS} s of processor time' if -r.returncode == signal.SIGXCPU else '')
     return r.returncode, ' '.join(said.split())[:200], out, int(stats[1]) if stats else None
 
 
