@@ -23,7 +23,7 @@ differs, REPORT_DIR/<file>.ours and <file>.theirs; prints the summary. Exit stat
 COUNTED files, every one, pass.
 
 Each reading is a process of its own (`python3 -I conformance/run.py --read ...` for a reference's),
-limited to BYTES of memory, and goes to a file; the files are compared on disk. So what one file takes
+limited to BYTES of memory (`limits`), and goes to a file; the files are compared on disk. So what one file takes
 is given back before the next, and the run needs as much as its largest file."""
 import filecmp
 import json
@@ -38,7 +38,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 
-BYTES = 5 << 30   # a reading's memory: address space, so somewhat more than it uses
+BYTES = 5 << 30   # a reading's memory
 COUNTED = 84      # the files a reference reads at the pinned parquet-testing commit
 ROWS = 1 << 16    # how many rows of a flat column are made into Python values at a time
 
@@ -157,15 +157,27 @@ def table_text(table):
     return '\n'.join(table_lines(table)) + '\n'
 
 
-def limited():
-    resource.setrlimit(resource.RLIMIT_AS, (BYTES, BYTES))
+def limits(argv, size, more=lambda: None):
+    """How Popen is to hold `argv` to `size` bytes of memory; `more` runs in the child as well. A
+    Cinch program takes the runtime's own heap limit: a limit on address space, which the references
+    get, counts what the runtime reserves and never touches, so it slows the program or stops it."""
+    env, reference = dict(os.environ), argv[0] == sys.executable
+
+    def child():
+        if reference:
+            resource.setrlimit(resource.RLIMIT_AS, (size, size))
+        more()
+
+    if not reference:
+        env['CINCH_HEAP_LIMIT'] = str(size)
+    return {'env': env, 'preexec_fn': child}
 
 
 def text_into(argv, out):
     """Run `argv` with its standard output into the file `out`: its exit status, None when it ran
     out of time."""
     with open(out, 'wb') as f:
-        run = subprocess.Popen(argv, stdout=f, stderr=subprocess.DEVNULL, preexec_fn=limited)
+        run = subprocess.Popen(argv, stdout=f, stderr=subprocess.DEVNULL, **limits(argv, BYTES))
         try:
             run.wait(timeout=120)
         except subprocess.TimeoutExpired:

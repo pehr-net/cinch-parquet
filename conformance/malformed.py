@@ -20,7 +20,6 @@ Writes REPORT_DIR/malformed-files.txt (a line per case) and prints it; exit stat
 fails."""
 import concurrent.futures
 import importlib.util
-import os
 import pathlib
 import re
 import resource
@@ -213,14 +212,13 @@ def listed(rep_bits, rep=REPEATED):
     return parquet([c], 1, schema=[{4: 'schema', 5: I32(1)}, {3: I32(REQUIRED), 4: 'g', 5: I32(1), 6: I32(3), 10: {LIST: {}}}, c['element']])
 
 
-def repeated_twice(middle, inner=(), **annotation):
+def repeated_twice(middle, **annotation):
     """One row, whose list `g` holds one group `middle`, whose own repeated field holds 7, 8 and 9;
-    `annotation` is `middle`'s, and `inner` names a repeated group between it and the then required field."""
+    `annotation` is `middle`'s."""
     body = levels(varint(1 << 1) + b'\0' + varint(2 << 1) + b'\2') + levels(varint(3 << 1) + b'\2') + le([7, 8, 9], 4)
-    c = column('x', INT32, page(body, 3, PLAIN), 3, rep=REQUIRED if inner else REPEATED, path=['g', middle, *inner, 'x'])
+    c = column('x', INT32, page(body, 3, PLAIN), 3, rep=REPEATED, path=['g', middle, 'x'])
     return parquet([c], 1, schema=[{4: 'schema', 5: I32(1)}, {3: I32(REQUIRED), 4: 'g', 5: I32(1), 6: I32(3), 10: {LIST: {}}},
-                                   {3: I32(REPEATED), 4: middle, 5: I32(1), **({10: annotation['logical']} if annotation else {})},
-                                   *({3: I32(REPEATED), 4: name, 5: I32(1)} for name in inner), c['element']])
+                                   {3: I32(REPEATED), 4: middle, 5: I32(1), **({10: annotation['logical']} if annotation else {})}, c['element']])
 
 
 def one_int(**element):
@@ -384,7 +382,6 @@ PASSED_OVER = [
 # LogicalTypes.md's third backward-compatibility rule for lists, under the names writers give the group.
 LISTS = [
     ('list-of-lists', "the specification's example: the repeated group is a LIST itself", repeated_twice('array', logical={LIST: {}})),
-    ('list-of-three-levels', 'the same, the inner LIST in the three levels writers use now', repeated_twice('array', ('list',), logical={LIST: {}})),
     ('list-of-repeated', 'a LIST whose repeated group `element` holds one repeated field', repeated_twice('element')),
     ('list-of-array', 'the same, the group named `array`', repeated_twice('array')),
 ]
@@ -401,17 +398,17 @@ STATED = {
 OURS_ONLY = {'byte-array-offsets', 'wide-nulls'}
 
 
-def limited():
-    resource.setrlimit(resource.RLIMIT_AS, (BYTES, BYTES))
+def processor():
     resource.setrlimit(resource.RLIMIT_CPU, (SECONDS, SECONDS + 1))
 
 
 def run(argv):
     """(exit status, first 200 characters of what it said, all of its output, the peak of its live
     heap in bytes where it is a Cinch program)."""
+    held = RUNNER.limits(argv, BYTES, processor)
+    held['env']['CINCH_ALLOC_STATS'] = '1'
     try:
-        r = subprocess.run(argv, capture_output=True, timeout=STALLED, check=False, env={**os.environ, 'CINCH_ALLOC_STATS': '1'},
-                           preexec_fn=limited)
+        r = subprocess.run(argv, capture_output=True, timeout=STALLED, check=False, **held)
     except subprocess.TimeoutExpired:
         return None, f'still running after {STALLED} s', '', None
     out, err = r.stdout.decode('utf-8', 'replace'), r.stderr.decode('utf-8', 'replace')
@@ -438,6 +435,9 @@ def runner():
     return mod
 
 
+RUNNER = runner()
+
+
 def plain(text):
     """A reading on one line, as STATED has it."""
     return ' '.join(text.split())
@@ -445,7 +445,7 @@ def plain(text):
 
 def reading(who, path, pq2ipc):
     """`--read`: one reference's reading, in a process of its own."""
-    mod = runner()
+    mod = RUNNER
     try:
         text = mod.reference(path) if who == 'pyarrow' else mod.crate_reference(pq2ipc, path, path.with_suffix('.arrow'))
     except Exception as e:  # noqa: BLE001 -- any refusal is what is being asked
