@@ -31,7 +31,7 @@ import data/bytes as bytes
 import data/list (count)
 import data/string as string
 import parquet/alp (alp-decode)
-import parquet/bytes (copy-into, fresh, grow, le32-at, le64-at, nat-of, set-le32, set-le64, slice, times-within, u8-at)
+import parquet/bytes (copy-into, fresh, grow, last16, last4, last8, le32-at, le64-at, nat-of, set-le32, set-le64, slice, times-within, u8-at)
 import parquet/codec (codec-name, decompress)
 import parquet/meta (ColMeta, page-header, PageHeader)
 import parquet/rle (dbp-decode, dbp-holds, rle-decode, runs-hold, unpack-bits)
@@ -217,7 +217,8 @@ present defs maxdef at i acc k =
   if k == 0 then acc
     else
       let j = wrapping-add-i64 at i in
-      if 8 <= k && 0 <= maxdef && maxdef < 256 && 0 <= j && j <= wrapping-sub-i64 (bytes/len-i64 defs) 8 then
+      let defs-last8 = last8 defs in
+      if 8 <= k && 0 <= maxdef && maxdef < 256 && 0 <= j && j <= defs-last8 then
           -- Eight levels a word: the bytes equal to `maxdef` are the zero bytes of `x`, and a
           -- byte is nonzero exactly when its high bit is set in `nz`.
           let w = wrapping-u64-to-i64 (bytes/load-le64-at defs j) in
@@ -436,14 +437,16 @@ plain-copy buf pos body p offs o k =
       let next = wrapping-add-i64 pos len in
       let from = wrapping-add-i64 p 4 in
       -- inline store, friction 43: back to the helper once patched
-      let cnd = bytes/len-i64 buf in
-      let cns = bytes/len-i64 body in
-      let _ = if 0 <= len && len <= 16 && 0 <= pos && pos <= wrapping-sub-i64 cnd 16 && 0 <= from && from <= wrapping-sub-i64 cns 16 then
+      let buf-last16 = last16 buf in
+      let body-last16 = last16 body in
+      let _ = if 0 <= len && len <= 16 && 0 <= pos && pos <= buf-last16 && 0 <= from && from <= body-last16 then
                 let lo = bytes/load-le64-at body from in
                 let _ = bytes/store-le64-at buf pos lo in
                 let d8 = wrapping-add-i64 pos 8 in
                 let s8 = wrapping-add-i64 from 8 in
-                if 8 < len && 0 <= d8 && 0 <= s8 && d8 <= wrapping-sub-i64 cnd 8 && s8 <= wrapping-sub-i64 cns 8 then
+                let buf-last8 = last8 buf in
+                let body-last8 = last8 body in
+                if 8 < len && 0 <= d8 && 0 <= s8 && d8 <= buf-last8 && s8 <= body-last8 then
                     let hi = bytes/load-le64-at body s8 in
                     bytes/store-le64-at buf d8 hi
                   else ()
@@ -453,7 +456,8 @@ plain-copy buf pos body p offs o k =
       -- inline store, friction 43: back to the helper once patched
       let put-i = o in
       let put-v = next in
-      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes/len-i64 offs) 4 then bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
+      let offs-last4 = last4 offs in
+      let _ = if 0 <= put-i && put-i <= offs-last4 then bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
       plain-copy buf next body (wrapping-add-i64 (wrapping-add-i64 p 4) len) offs (wrapping-add-i64 o 4) (k - 1)
 
 with-data: Acc -> Bytes -> Acc
@@ -497,19 +501,20 @@ gather-le32 out o dv dn idx q k =
           -- inline store, friction 43: back to the helper once patched
           let put-i = o in
           let put-v = (le32-at dv (entry-pos i 4)) in
-          let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes/len-i64 out) 4 then bytes/store-le32-at out put-i (wrapping-i64-to-u32 put-v) else () in
+          let out-last4 = last4 out in
+          let _ = if 0 <= put-i && put-i <= out-last4 then bytes/store-le32-at out put-i (wrapping-i64-to-u32 put-v) else () in
           gather-le32 out (wrapping-add-i64 o 4) dv dn idx (wrapping-add-i64 q 4) (k - 1)
 
 gather-le64: Bytes -> I64 -> Bytes -> I64 -> Bytes -> I64 -> Nat -> Bool
 gather-le64 out o dv dn idx q k =
   if k == 0 then True
     else
-      let ni = bytes/len-i64 idx in
-      let i = if 0 <= q && q <= wrapping-sub-i64 ni 4 then u32-to-i64 (bytes/load-le32-at idx q) else dn in
+      let idx-last4 = last4 idx in
+      let i = if 0 <= q && q <= idx-last4 then u32-to-i64 (bytes/load-le32-at idx q) else dn in
       let at = entry-pos i 8 in
-      let nd = bytes/len-i64 dv in
-      let no = bytes/len-i64 out in
-      if dn <= i || at < 0 || wrapping-sub-i64 nd 8 < at || o < 0 || wrapping-sub-i64 no 8 < o then False
+      let dv-last8 = last8 dv in
+      let out-last8 = last8 out in
+      if dn <= i || at < 0 || dv-last8 < at || o < 0 || out-last8 < o then False
         else
           let _ = bytes/store-le64-at out o (bytes/load-le64-at dv at) in
           gather-le64 out (wrapping-add-i64 o 8) dv dn idx (wrapping-add-i64 q 4) (k - 1)
@@ -558,14 +563,16 @@ gather-copy buf pos doffs ddata idx offs o q k =
       let len = wrapping-sub-i64 (le32-at doffs (wrapping-mul-i64 4 (wrapping-add-i64 i 1))) st in
       let next = wrapping-add-i64 pos len in
       -- inline store, friction 43: back to the helper once patched
-      let cnd = bytes/len-i64 buf in
-      let cns = bytes/len-i64 ddata in
-      let _ = if 0 <= len && len <= 16 && 0 <= pos && pos <= wrapping-sub-i64 cnd 16 && 0 <= st && st <= wrapping-sub-i64 cns 16 then
+      let buf-last16 = last16 buf in
+      let ddata-last16 = last16 ddata in
+      let _ = if 0 <= len && len <= 16 && 0 <= pos && pos <= buf-last16 && 0 <= st && st <= ddata-last16 then
                 let lo = bytes/load-le64-at ddata st in
                 let _ = bytes/store-le64-at buf pos lo in
                 let d8 = wrapping-add-i64 pos 8 in
                 let s8 = wrapping-add-i64 st 8 in
-                if 8 < len && 0 <= d8 && 0 <= s8 && d8 <= wrapping-sub-i64 cnd 8 && s8 <= wrapping-sub-i64 cns 8 then
+                let buf-last8 = last8 buf in
+                let ddata-last8 = last8 ddata in
+                if 8 < len && 0 <= d8 && 0 <= s8 && d8 <= buf-last8 && s8 <= ddata-last8 then
                     let hi = bytes/load-le64-at ddata s8 in
                     bytes/store-le64-at buf d8 hi
                   else ()
@@ -575,7 +582,8 @@ gather-copy buf pos doffs ddata idx offs o q k =
       -- inline store, friction 43: back to the helper once patched
       let put-i = o in
       let put-v = next in
-      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes/len-i64 offs) 4 then bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
+      let offs-last4 = last4 offs in
+      let _ = if 0 <= put-i && put-i <= offs-last4 then bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
       gather-copy buf next doffs ddata idx offs (wrapping-add-i64 o 4) (wrapping-add-i64 q 4) (k - 1)
 
 -- | DELTA_LENGTH_BYTE_ARRAY: the lengths, DELTA_BINARY_PACKED, then the bytes.
