@@ -539,6 +539,9 @@ LIMITS = [
     ('limit-shared-bytes', 'two chunks of the same bytes', ('least', '64'), constant(OWN, shared=True)[0], PAST),
     ('limit-shared-default', 'the same under the default limit, which is of each chunk', (), constant(OWN, shared=True)[0],
      sevens(OWN, 'xy')),
+    ('chosen-of-many', 'the last of 10,000 columns, and an earlier one, by name', ('columns', 'c9999', 'c7'), wide(10_000, filled=True),
+     'field c7: int32 not null field c9999: int32 not null rows 1 column c7 7 column c9999 7'),
+    ('chosen-past-many', 'a name that 10,000 columns do not have', ('columns', 'c10000'), wide(10_000, filled=True), 'no column named c10000'),
 ]
 # What a file reads as where pyarrow 23 refuses it, by the specification's text. The crate reads the two
 # lists as lists of lists, without the group between. -5 in 17 bytes, one more than pyarrow takes, is
@@ -728,7 +731,7 @@ def main():
         held = [limited(case) for case in LIMITS]
         rows += [line for lines, _ in held for line in lines]
         wrong = sum(failed for _, failed in held)
-        rows.append(f'{len(LIMITS) - wrong} of {len(LIMITS)} files read or refused by the limit on a buffer')
+        rows.append(f'{len(LIMITS) - wrong} of {len(LIMITS)} files read or refused by the limit on a buffer, or by the columns chosen')
         RUNNER.leave(report, 'crafted-limits', len(LIMITS) - wrong, len(LIMITS))
         bad += wrong
     text = '\n'.join(rows) + '\n'

@@ -69,7 +69,7 @@
   "reader option: the schema alone": {"ours": ["parquet/read.cinch:parse-file", "parquet/schema.cinch:arrow-field"]},
   "reader option: a limit on a buffer's bytes": {"ours": ["parquet/read.cinch:read-parquet-limit"], "tests": ["conformance/crafted-limits"]},
   "reader option: chosen row groups": {},
-  "reader option: chosen columns": {},
+  "reader option: chosen columns": {"ours": ["parquet/read.cinch:read-parquet-columns"], "partly": "top-level columns by name; not one field of a struct", "tests": ["conformance/chosen-columns"]},
   "reader option: chosen rows, offset and limit": {},
   "reader option: batches of a chosen size": {},
   "reader option: a filter on values": {},
