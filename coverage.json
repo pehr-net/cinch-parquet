@@ -67,7 +67,7 @@
   "read file: encrypted footers and columns": {},
   "reader option: a whole file as a table": {"ours": ["parquet/read.cinch:read-parquet"], "tests": ["conformance/read"]},
   "reader option: the schema alone": {"ours": ["parquet/read.cinch:parse-file", "parquet/schema.cinch:arrow-field"]},
-  "reader option: a limit on a buffer's bytes": {"ours": ["parquet/read.cinch:read-parquet-limit"]},
+  "reader option: a limit on a buffer's bytes": {"ours": ["parquet/read.cinch:read-parquet-limit"], "tests": ["conformance/crafted-limits"]},
   "reader option: chosen row groups": {},
   "reader option: chosen columns": {},
   "reader option: chosen rows, offset and limit": {},

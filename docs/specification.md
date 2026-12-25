@@ -106,7 +106,8 @@ question does not arise.
 - **d1.** The deprecated LZ4 codec's framing is "undocumented" (`Compression.md`). Hadoop's framing is
   tried first, then a bare block, then an LZ4 frame.
 - **d2.** Groups nest at most 64 deep, and Thrift structs at most 32.
-- **d3.** A limit on any one buffer, 2,147,483,647 bytes unless the caller gives another, and on what a
+- **d3.** A limit on any one buffer: the caller's; or else 2,147,483,647 bytes, or 64 times the bytes
+  the chunk stores where that is more (`stored-times` in `parquet/read.cinch`). And one on what a
   codec can make of a stored byte (`expansion` in `parquet/codec.cinch`).
 - **d4.** INT96 reads as a timestamp in nanoseconds with no zone. ENUM and JSON read as text.
 - **d5.** A decimal of more than 76 digits, which the format allows in byte arrays, is refused: Arrow

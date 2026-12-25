@@ -3,8 +3,10 @@
 -- one record batch (`parquet/assemble`), its schema the Arrow fields
 -- pyarrow gives the same file (`parquet/schema`).
 --
--- `read-parquet-limit` takes the most bytes any one buffer may have, since a few bytes of a
--- Parquet file can hold any number of values; `read-parquet` gives it `default-limit`.
+-- A few bytes of a Parquet file can hold any number of values, so every buffer has a limit.
+-- `read-parquet-limit` takes it, and no buffer passes it whatever the file stores.
+-- `read-parquet` lets a chunk's buffers have `default-limit` bytes, or `stored-times` the bytes
+-- the chunk stores where that is more. Either limit is of one buffer, not of their sum.
 --
 -- Both take the file whole, as `Bytes`. A file whose footer is
 -- encrypted ("PARE") or that uses what this reader does not decode (LZO or
@@ -22,7 +24,7 @@ import parquet/column (Leaf, read-chunk)
 import parquet/meta (ColMeta, file-meta, FileMeta, RowGroup)
 import parquet/schema (arrow-field, schema-fault, schema-tree, SCons, SEnd, SNode, SNodes, snodes-list)
 
-export read-parquet, read-parquet-limit, default-limit, read-leaves, Parsed (..), parse-file
+export read-parquet, read-parquet-least, read-parquet-limit, default-limit, stored-times, Limit (..), read-leaves, Parsed (..), parse-file
 
 -- | A file's footer read and its schema rebuilt, ready to read row groups.
 data Parsed = { pmeta: FileMeta, proot: SNode, pleaves: List SNode }
@@ -38,8 +40,48 @@ parse-file file =
           Some e -> Err e
           None -> Ok (Parsed { pmeta = m, proot = root, pleaves = leaf-nodes root })
 
--- | Every column chunk of a row group, decoded, in column order, no buffer past `lim` bytes.
-read-leaves: I64 -> Bytes -> List SNode -> List ColMeta -> List Leaf -> Result String (List Leaf)
+-- | The most bytes a buffer of a chunk may have: `least`, or `times` the bytes the chunk stores
+-- where that is more. `times` is 0 for a limit that no file raises.
+data Limit = { least: I64, times: I64 }
+
+-- | How many bytes a buffer may have for each byte its chunk stores: what a column of two
+-- distinct 8-byte values reaches, stored as a dictionary's indices of 1 bit and read back as 64.
+-- That is the most a column without long runs reaches uncompressed (4-byte values, 32; PLAIN
+-- ones, 1). Runs, longer fixed-width values and compression pass it, and have `default-limit`.
+stored-times: I64
+stored-times = 64
+
+chunk-limit: Limit -> ColMeta -> I64
+chunk-limit lim cm =
+  let justified = wrapping-mul-i64 lim.times cm.compressed in
+  if lim.least < justified then justified else lim.least
+
+-- | `lim` where the chunks' stored sizes, as the footer states them, add up to no more than the
+-- bytes before the footer; else its `least` alone. Chunks that share bytes, or claim bytes the
+-- file does not have, so never raise the sum of the limits past `times` the file.
+backed: Limit -> Bytes -> List RowGroup -> Limit
+backed lim file groups =
+  let size = bytes/len-i64 file in
+  let room = wrapping-sub-i64 size (wrapping-add-i64 12 (le32-at file (wrapping-sub-i64 size 8))) in
+  if room-left room groups < 0 then Limit { least = lim.least, times = 0 } else lim
+
+-- | What `room` bytes leave once every chunk has its stated size; negative when they do not suffice.
+room-left: I64 -> List RowGroup -> I64
+room-left room groups = case groups of
+  Nil -> room
+  Cons g rest ->
+    let left = chunks-left room g.columns in
+    if left < 0 then -1 else room-left left rest
+
+chunks-left: I64 -> List ColMeta -> I64
+chunks-left room chunks = case chunks of
+  Nil -> room
+  Cons cm rest ->
+    if cm.compressed < 0 || room < cm.compressed then -1
+      else chunks-left (wrapping-sub-i64 room cm.compressed) rest
+
+-- | Every column chunk of a row group, decoded, in column order, no buffer past its chunk's limit.
+read-leaves: Limit -> Bytes -> List SNode -> List ColMeta -> List Leaf -> Result String (List Leaf)
 read-leaves lim file nodes chunks acc = case (nodes, chunks) of
   (Nil, Nil) -> Ok (reverse acc)
   (Cons n ns, Cons cm cs) -> case own-chunk lim file n cm of
@@ -48,11 +90,11 @@ read-leaves lim file nodes chunks acc = case (nodes, chunks) of
   _ -> Err "a row group's column chunks do not match the schema's leaves"
 
 -- | A leaf's chunk, when this file holds it and it is of the leaf's physical type.
-own-chunk: I64 -> Bytes -> SNode -> ColMeta -> Result String Leaf
+own-chunk: Limit -> Bytes -> SNode -> ColMeta -> Result String Leaf
 own-chunk lim file n cm =
   if not (cm.elsewhere == "") then Err cm.elsewhere
     else if ne-i64 cm.cptype n.el.ptype then Err "column chunk of another physical type than its schema's"
-    else read-chunk lim file cm n.el.ptype n.el.type-len n.sdef n.srep
+    else read-chunk (chunk-limit lim cm) file cm n.el.ptype n.el.type-len n.sdef n.srep
 
 -- | The top-level fields' arrays, each of the row group's `rows`.
 columns: List Leaf -> SNodes -> I64 -> List ArrowArray -> Result String (List ArrowArray)
@@ -63,7 +105,7 @@ columns leaves ns rows acc = case ns of
     Ok a -> if ne-i64 a.len rows then Err (string/concat n.el.ename ": holds another number of rows than its row group")
       else columns leaves rest rows (Cons a acc)
 
-batches: I64 -> Bytes -> Parsed -> List RowGroup -> List Batch -> Result String (List Batch)
+batches: Limit -> Bytes -> Parsed -> List RowGroup -> List Batch -> Result String (List Batch)
 batches lim file p groups acc = case groups of
   Nil -> Ok (reverse acc)
   Cons g rest -> case read-leaves lim file p.pleaves g.columns Nil of
@@ -77,12 +119,19 @@ default-limit: I64
 default-limit = 2147483647
 
 read-parquet: Bytes -> Result String Table
-read-parquet file = read-parquet-limit default-limit file
+read-parquet file = read-parquet-least default-limit file
+
+-- | `read-parquet` with another limit in the place of `default-limit`.
+read-parquet-least: I64 -> Bytes -> Result String Table
+read-parquet-least least file = read-within (Limit { least = least, times = stored-times }) file
 
 -- | The file as a table, or an error when a buffer would need more than `lim` bytes.
 read-parquet-limit: I64 -> Bytes -> Result String Table
-read-parquet-limit lim file = case parse-file file of
+read-parquet-limit lim file = read-within (Limit { least = lim, times = 0 }) file
+
+read-within: Limit -> Bytes -> Result String Table
+read-within lim file = case parse-file file of
   Err e -> Err e
-  Ok p -> case batches lim file p p.pmeta.row-groups Nil of
+  Ok p -> case batches (backed lim file p.pmeta.row-groups) file p p.pmeta.row-groups Nil of
     Err e -> Err e
     Ok bs -> Ok (Table { schema = map arrow-field (snodes-list p.proot.kids), metadata = Nil, batches = bs })

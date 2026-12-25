@@ -16,8 +16,8 @@ projects, or the Cinch project. Where this reader and the format disagree, the b
 
 ## What works
 
-The conformance and proof results below are of one commit, `6e5780b`, on Cinch `dd48b4847` with no
-patches (cincha, 2026-12-25). The speed figures are older, and say of what. Not checked: files from
+The conformance and proof results below are of one commit, `3d61fee`, on Cinch `dd48b4847` with no
+patches (2026-12-25). The speed figures are older, and say of what. Not checked: files from
 writers beyond those named, fuzzing, and memory for all of a file's buffers together.
 
 | Part | State | How it is checked |
@@ -90,11 +90,20 @@ that fails a check is refused with an error naming the column, never read as oth
   file. This is a list of cases, not fuzzing.
 - **Files of many items are read and written on a 2 MiB stack**, a Rust thread's: 100,000 columns,
   struct fields, row groups or key-value entries, among the 17. The writer takes the flat ones.
-- **A buffer for a page's values is at most 2,147,483,647 bytes** with `read-parquet`;
-  `read-parquet-limit` takes the limit. It holds for each buffer, not for their sum. A value
-  counts for its own width, for at least 4 bytes, and for at least 8 in a byte array, so at the
-  default limit a chunk is refused past about 536 million 4-byte values or booleans, and past 268
-  million 8-byte values or strings.
+- **Every buffer has a limit.** With `read-parquet` a column chunk's buffers may each have
+  2,147,483,647 bytes, or 64 times the bytes the chunk stores where that is more, so a chunk that
+  stores its values is read whatever its size. Refused is one past both, such as 300 million equal
+  8-byte values stored as one run. `read-parquet-limit` takes the limit instead, and then nothing in
+  the file raises it. A value counts for its own width, for at least 4 bytes, and for at least 8 in a
+  byte array. Whatever the limit, a chunk's byte arrays add up to at most 2,147,483,647 bytes and a
+  repeated column has at most that many levels, since the offsets made here are 32 bits.
+- **The limit is of one buffer, not of their sum.** Many small chunks, or chunks that share the same
+  bytes, may each take the default 2 GiB. The 64 times counts only while the sizes the footer gives
+  its chunks add up to no more than the bytes before the footer, so what it adds stays within 64
+  times the file for each kind of buffer. Eight files, not among the 42 and the 17, are read or
+  refused at these edges. Past them, once by hand: a file of 75 MB whose chunk stores 600 million
+  values is read, through a buffer of 2.4 GB, and 14 KB that claim the same as runs are refused in
+  20 KB of heap. To bound a whole read, bound the process.
 - **Groups nest at most 64 deep.**
 
 What pyarrow and the Rust crate do with the same files is in the conformance report and is not
@@ -277,11 +286,13 @@ Counted by feature, so roughly, against the Rust crate parquet 60.2.0, and pyarr
 | | of all features |
 |---|---|
 | Code | 47% (71 of 150) |
-| Tests | 40% (60 of 150) |
-| Proved safe | 12% (19 of 150) |
+| Tests | 40% (61 of 150) |
+| Proved in bounds | 12% (18 of 150) |
+| Proved never to trap | 0% (0 of 150) |
+| Proved to end | 0% (0 of 150) |
 | Proved right | 0% (0 of 150) |
 
-Code: we have it, for a program in Cinch; what Rust and Python can call is said elsewhere on this page. Tests: its answers were compared with the reference or an official test set. Proved safe: at least one of staying in bounds, never trapping and always ending is proved of it. Proved right: that it gives the right answer is proved. A type or a constant has nothing to prove, and is not ticked. Computed from the committed list and results, never typed in.
+Code: we have it, for a program in Cinch; what Rust and Python can call is said elsewhere on this page. Tests: its answers were compared with the reference or an official test set. The three proofs of safety are counted apart: in bounds (every read and write by index stays inside its buffer), never to trap, and always to end. All three hold of 0% (0 of 150), which is the one figure the results page gives. Proved right: that it gives the right answer is proved. A function with no read by index, or nothing that can trap, is ticked only where a claim covers it, and a type or a constant has nothing to prove and is not. Computed from the committed list and results, never typed in.
 
 **Not written yet:** `read encoding: BIT_PACKED, levels of older files`, `read codec: BROTLI`, `read codec: LZO`, `read page: checksums checked`, `read file: the Arrow schema stored with it`, `read file: statistics of a column chunk`, `read file: size statistics`, `read file: column and offset indexes`, `read file: Bloom filters`, `read file: encrypted footers and columns`, `reader option: chosen row groups`, `reader option: chosen columns`, `reader option: chosen rows, offset and limit`, `reader option: batches of a chosen size`, `reader option: a filter on values`, `reader option: from a file in parts, or a stream, without all of it in memory`, `reader option: asynchronous reading`, `reader option: row by row, without Arrow`, `reader option: several threads`, `reader option: a schema given by the caller`, `reader option: string and binary views, large types, dictionaries kept`, `reader option: INT96 in a chosen unit`, `reader option: columns made while reading, such as row numbers`, `reader option: limits on the footer's strings and lists`, `reader option: metadata read once and given back`, `reader option: a dataset of many files`, `write type: FIXED_LEN_BYTE_ARRAY`, `write type: INT96`, `write type: TIME`, `write type: DECIMAL`, `write type: FLOAT16`, `write type: UNKNOWN (null)`, `write type: UUID, JSON, BSON, INTERVAL`, `write type: VARIANT`, `write type: GEOMETRY and GEOGRAPHY`, `write type: large, view and dictionary arrays`, `write type: STRUCT`, `write type: LIST`, `write type: MAP`, `write encoding: RLE_DICTIONARY`, `write encoding: RLE, booleans`, `write encoding: DELTA_BINARY_PACKED`, `write encoding: DELTA_LENGTH_BYTE_ARRAY`, `write encoding: DELTA_BYTE_ARRAY`, `write encoding: BYTE_STREAM_SPLIT`, `write codec: ZSTD`, `write codec: BROTLI`, `write codec: LZ4, as Hadoop frames it`, `write page: data page v2`, `write page: dictionary page`, `write page: checksums`, `writer option: a codec or encoding for each column`, `writer option: the codec's level`, `writer option: batch by batch, into an open file`, `writer option: rows or bytes in a row group`, `writer option: rows or bytes in a page`, `writer option: the size of a dictionary`, `writer option: the format's version`, `writer option: statistics`, `writer option: size statistics`, `writer option: column and offset indexes`, `writer option: Bloom filters`, `writer option: sorting columns`, `writer option: key-value metadata`, `writer option: the Arrow schema stored with it`, `writer option: timestamps in a chosen unit`, `writer option: several threads`, `writer option: encryption`, `writer option: pages cut by content`, `writer option: asynchronous writing`, `writer option: files of a partitioned dataset`, `writer option: a metadata file for many files`, `writer option: the writer's name in created_by`, `writer option: a ratio below which a v2 page stays uncompressed`.
 

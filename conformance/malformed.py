@@ -334,6 +334,21 @@ def long_schema(extra):
     return parquet([c], 1, schema=[{4: 'schema', 5: I32(1)}, c['element'], *[{1: I32(INT32), 4: 'y'}] * extra])
 
 
+def constant(n, claim=0, shared=False):
+    """`n` INT64 values, all 7, by one run of a dictionary, and the bytes their chunk takes. The footer
+    states `claim` more than it takes; `shared` adds a column `y` whose chunk is the same bytes."""
+    first = dictionary(le([7, 8], 8), 2)
+    x = column('x', INT64, page(b'\1' + varint(n << 1) + b'\0', n, DICTIONARY), n, dict_page=first)
+    size = len(first) + len(x['pages'])
+    x['meta'] = {7: size + claim}
+    y = column('y', INT64, b'', n, meta={6: size, 7: size, 9: 4 + len(first), 11: 4})
+    return parquet([x, y] if shared else [x], n), size
+
+
+def sevens(n, columns='x'):
+    return ' '.join(f'field {c}: int64 not null' for c in columns) + f' rows {n}' + ''.join(f' column {c}' + ' 7' * n for c in columns)
+
+
 BLOCK = varint(128) + varint(4)   # 128 deltas a block, in four miniblocks
 WIDE = 1 << 62
 
@@ -443,6 +458,26 @@ WIDE = [
     ('wide-metadata', '100,000 key-value entries', many(entries=100_000)),
 ]
 WRITTEN = {'wide-columns', 'wide-row', 'wide-groups'}   # and written back: the writer takes flat tables
+# The limit on a buffer: 64 bytes for each byte a chunk stores, or a floor where that is less. The floor
+# is read-parquet's 2 GiB, which `least` lowers to 64 here so that a small file is past it; `most` is
+# read-parquet-limit's, which no file raises. A value counts for eight bytes, and one is added.
+OWN = next(n for n in range(100, 10_000) if (n + 2) * 8 > 64 * constant(n + 1)[1])
+CLAIMED = 1 << 30
+PAST = 'column chunk passes the limit'
+# (name, what it is, pqread's further arguments, the file, what it reads as or why it is refused)
+LIMITS = [
+    ('limit-own-bytes', f'{OWN} values, 64 bytes for each byte stored', ('least', '64'), constant(OWN)[0], sevens(OWN)),
+    ('limit-own-bytes-past', 'one value more', ('least', '64'), constant(OWN + 1)[0], PAST),
+    ('limit-given', 'the first file under a limit the caller gives', ('most', '64'), constant(OWN)[0], PAST),
+    ('limit-given-enough', 'the same under a limit it fits', ('most', str(8 * OWN + 8)), constant(OWN)[0], sevens(OWN)),
+    ('limit-claimed-size', f'a chunk said to store {CLAIMED} bytes in a short file', ('least', '64'),
+     constant(OWN, claim=CLAIMED)[0], 'column chunk outside the file'),
+    ('limit-claimed-byte', 'a chunk said to store one byte more than the file has for chunks', ('least', '64'),
+     constant(OWN, claim=1)[0], PAST),
+    ('limit-shared-bytes', 'two chunks of the same bytes', ('least', '64'), constant(OWN, shared=True)[0], PAST),
+    ('limit-shared-default', 'the same under the default limit, which is of each chunk', (), constant(OWN, shared=True)[0],
+     sevens(OWN, 'xy')),
+]
 # What a file reads as where pyarrow 23 refuses it, by the specification's text. The crate reads the two
 # lists as lists of lists, without the group between. -5 in 17 bytes, one more than pyarrow takes, is
 # the `fb` and fifteen `ff` of Arrow's 16, low byte first. The third rule makes the repeated group
@@ -592,6 +627,18 @@ def main():
                 + (f'\n  wanted: {wanted[:200]}' if failed else '')
                 + ''.join(f'\n  {who} {"read it" if r[0] == 0 else "refused"}: {r[1]}' for who, r in others)], failed
 
+    def limited(case):
+        """The lines of a file read under a limit, and whether it failed."""
+        name, what, words, file, wanted = case
+        ours = where / f'{name}.parquet'
+        ours.write_bytes(file)
+        ran = run([pqread, str(ours), *words])
+        used, over = heap(ran, file)
+        reads = wanted.startswith('field ')
+        failed = over or (ran[0] != 0 or plain(ran[2]) != wanted if reads else ran[0] != 2 or wanted not in ran[2])
+        return [f'{"FAILED" if failed else "read" if reads else "refused"} {name}: {what}\n  ours: {ran[1]}\n  {used}'
+                + (f'\n  wanted: {wanted[:200]}' if failed else '')], failed
+
     alike = [] if observe else PASSED_OVER + [(name, what, None, file) for name, what, file in LISTS + WIDE]
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         done, read = list(pool.map(one, CASES)), list(pool.map(same, alike))
@@ -604,6 +651,12 @@ def main():
         rows.append(f'{len(alike) - misread} of {len(alike)} files read as the specification says: {len(PASSED_OVER)} annotations passed over, {len(LISTS)} lists, {len(WIDE)} of many columns')
         RUNNER.leave(report, 'crafted-read', len(alike) - misread, len(alike))
         bad += misread
+        held = [limited(case) for case in LIMITS]
+        rows += [line for lines, _ in held for line in lines]
+        wrong = sum(failed for _, failed in held)
+        rows.append(f'{len(LIMITS) - wrong} of {len(LIMITS)} files read or refused by the limit on a buffer')
+        RUNNER.leave(report, 'crafted-limits', len(LIMITS) - wrong, len(LIMITS))
+        bad += wrong
     text = '\n'.join(rows) + '\n'
     (report / ('malformed-before.txt' if observe else 'malformed-files.txt')).write_text(text)
     print(text, end='')
