@@ -7,7 +7,7 @@
 set -eo pipefail
 . steps/env.sh
 need_routes
-own_driver
+echo "driver: $(readlink -f "$CINCH_PROJECT")"
 files=$(python3 -I bench/make.py "$BENCH_DATA")
 stage3 compare.cinch 2 --route imports --crates routes/crates 2>&1 | tail -5
 python3 -I bench/compare.py "$PROGRAMS/compare" --files "$files" --record "$PORT_OUT/record.json" \

@@ -153,14 +153,14 @@ run.py compare
 
 The input is one table of 1,000,000 rows in row groups of 131,072 (`bench/make.py`: an int64
 key, a nullable int32, a double, a short random string, a string of 50 values and a list of 0
-to 4 int32), written by pyarrow once per codec. The gzip file holds the first row group alone,
-since the standard library's gzip takes seconds for each. Every library reads the same bytes from
+to 4 int32), written by pyarrow once per codec. The gzip file holds the first 16,384 rows alone,
+since the standard library's gzip takes seconds for 131,072. Every library reads the same bytes from
 memory.
 
 - **read/CODEC**: the file read into Arrow, one record batch per row group; the answer adds
   each column's length less its nulls. On the uncompressed file this is decoding alone. pyarrow's
   table is then checked in full (`validate(full=True)`), so that all three check text and offsets.
-- **quick/CODEC**: the same with pyarrow left as `ParquetFile.read` leaves it, which checks no
+- **quick/none**: the uncompressed file with pyarrow left as `ParquetFile.read` leaves it, which checks no
   text. This reader and the crate have no quicker reading, so theirs is the one above.
 - **pages/CODEC**: every page decompressed and nothing decoded; the answer is the bytes the
   pages make. pyarrow has no page-level API, so only this reader and the crate run it.

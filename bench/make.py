@@ -6,7 +6,7 @@ writes the same values: an int64 key counting up, a nullable int32 quantity (one
 dictionary-encoded by pyarrow), a double, a short random string, a string of 50 values
 (dictionary-encoded) and a list of 0 to 4 int32. Written with pyarrow's defaults otherwise
 (data pages v1), uncompressed and with Snappy, Zstandard, gzip and LZ4 (LZ4_RAW). The gzip file
-holds the first row group alone, since the standard library's gzip takes seconds for each.
+holds the first 16,384 rows alone, since the standard library's gzip takes seconds for 131,072.
 
 The files are a cache: rebuildable by this script, so the directory carries CACHEDIR.TAG and
 a .gitignore of `*`. A file already there is kept.
@@ -23,6 +23,7 @@ import pyarrow.parquet as pq
 
 ROWS = 1_000_000
 ROW_GROUP = 131_072
+GZIP_ROWS = 16_384
 CODECS = ('none', 'snappy', 'zstd', 'gzip', 'lz4')
 TAG = 'Signature: 8a477f597d28d172789f06886806bc55\n# The bench files bench/make.py writes; rebuildable.\n'
 
@@ -48,10 +49,10 @@ def main():
     (out / '.gitignore').write_text('*\n')
     t = None
     for codec in CODECS:
-        path = out / (f'{codec}.parquet' if codec != 'gzip' else 'gzip-group.parquet')
+        path = out / (f'{codec}.parquet' if codec != 'gzip' else f'gzip-{GZIP_ROWS}.parquet')
         if not path.exists():
             t = t if t is not None else table()
-            pq.write_table(t.slice(0, ROW_GROUP) if codec == 'gzip' else t, path.with_suffix('.tmp'), compression=codec, row_group_size=ROW_GROUP)
+            pq.write_table(t.slice(0, GZIP_ROWS) if codec == 'gzip' else t, path.with_suffix('.tmp'), compression=codec, row_group_size=ROW_GROUP)
             path.with_suffix('.tmp').rename(path)
         print(codec, path)
 
