@@ -19,15 +19,28 @@ A file no reference reads is `not counted`, with whether pqread refused it too. 
 are printed by `value()` below in the form pqread.cinch prints them (its header comment).
 
 Writes REPORT_DIR/summary.txt (one line per file and the counts) and, for each file that
-differs, REPORT_DIR/<file>.ours and <file>.theirs; prints the summary."""
+differs, REPORT_DIR/<file>.ours and <file>.theirs; prints the summary. Exit status 1 unless
+COUNTED files, every one, pass.
+
+Each reading is a process of its own (`python3 -I conformance/run.py --read ...` for a reference's),
+limited to BYTES of memory, and goes to a file; the files are compared on disk. So what one file takes
+is given back before the next, and the run needs as much as its largest file."""
+import filecmp
 import json
+import os
 import pathlib
+import resource
 import struct
 import subprocess
 import sys
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+
+BYTES = 5 << 30   # a reading's memory: address space, so somewhat more than it uses
+COUNTED = 84      # the files a reference reads at the pinned parquet-testing commit
+ROWS = 1 << 16    # how many rows of a flat column are made into Python values at a time
 
 
 def fbits(x):
@@ -128,14 +141,76 @@ def crate_reference(pq2ipc, path, scratch):
     return table_text(table)
 
 
-def table_text(table):
-    lines = [f'field {field_text(f)}' for f in table.schema]
-    lines.append(f'rows {table.num_rows}')
+def table_lines(table):
+    yield from (f'field {field_text(f)}' for f in table.schema)
+    yield f'rows {table.num_rows}'
     for name, col in zip(table.column_names, table.columns):
-        lines.append(f'column {name}')
+        yield f'column {name}'
         for chunk in col.chunks:
-            lines.extend(json.dumps(v) for v in values(chunk))
-    return '\n'.join(lines) + '\n'
+            # A slice of a nested array still has all its children, so only flat ones are cut up.
+            step = max(len(chunk), 1) if pa.types.is_nested(chunk.type) else ROWS
+            for at in range(0, len(chunk), step):
+                yield from (json.dumps(v) for v in values(chunk.slice(at, step)))
+
+
+def table_text(table):
+    return '\n'.join(table_lines(table)) + '\n'
+
+
+def limited():
+    resource.setrlimit(resource.RLIMIT_AS, (BYTES, BYTES))
+
+
+def text_into(argv, out):
+    """Run `argv` with its standard output into the file `out`: its exit status, None when it ran
+    out of time."""
+    with open(out, 'wb') as f:
+        run = subprocess.Popen(argv, stdout=f, stderr=subprocess.DEVNULL, preexec_fn=limited)
+        try:
+            run.wait(timeout=120)
+        except subprocess.TimeoutExpired:
+            run.kill()
+            run.wait()
+            return None
+    return run.returncode
+
+
+def reference_into(out, path, pq2ipc=None):
+    """The reading of `path` by pyarrow, or by the crate when `pq2ipc` is given, into the file `out`:
+    None, or why there is none."""
+    code = text_into([sys.executable, '-I', os.path.abspath(__file__), '--read', str(path), str(out) + '.arrow', *([pq2ipc] if pq2ipc else [])], out)
+    if code == 0:
+        return None
+    if code != 2:
+        return 'out of time' if code is None else f'exit {code}'
+    return head_of(out).strip()[:120]
+
+
+def same(a, b):
+    filecmp.clear_cache()   # the same two names hold the next file's readings
+    return filecmp.cmp(a, b, shallow=False)
+
+
+def head_of(path, size=400):
+    with open(path, 'rb') as f:
+        return f.read(size).decode('utf-8', 'replace')
+
+
+def reading(path, scratch, pq2ipc=None):
+    """`--read`: one reference's reading on standard output; exit status 2 and the reason when it
+    refuses the file."""
+    try:
+        if pq2ipc:
+            sys.stdout.write(crate_reference(pq2ipc, path, pathlib.Path(scratch)))
+        else:
+            for line in table_lines(pq.read_table(path)):
+                sys.stdout.write(line + '\n')
+    except Exception as e:  # noqa: BLE001 -- any refusal is what is being asked
+        sys.stdout.seek(0)
+        sys.stdout.truncate()
+        print(f'{type(e).__name__}: {str(e)[:100]}')
+        return 2
+    return 0
 
 
 def first_difference(ours, theirs, judge):
@@ -147,64 +222,65 @@ def first_difference(ours, theirs, judge):
 
 
 def main():
+    if sys.argv[1] == '--read':
+        return reading(*sys.argv[2:])
     pqread, data, report = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
     pq2ipc = sys.argv[4] if len(sys.argv) > 4 else None
     report.mkdir(parents=True, exist_ok=True)
     files = sorted(p for p in data.rglob('*') if p.is_file() and '.parquet' in p.name)
     rows, counts, judged = [], {}, {}
+    ours, theirs = report / 'now.ours', report / 'now.theirs'
     for path in files:
         name = str(path.relative_to(data))
-        judge = 'pyarrow'
-        try:
-            theirs = DOCUMENTED.get(name) or reference(path)
-        except Exception as e:  # noqa: BLE001 -- any refusal by the reference is reported, not raised
-            theirs, why = None, f'pyarrow: {type(e).__name__}: {str(e)[:100]}'
-            if pq2ipc:
-                try:
-                    theirs, judge = crate_reference(pq2ipc, path, report / 'crate.arrow'), 'parquet-rs'
-                except Exception as e2:  # noqa: BLE001 -- as above
-                    why += f'; parquet-rs: {type(e2).__name__}: {str(e2)[:100]}'
-        try:
-            run = subprocess.run([pqread, str(path)], capture_output=True, timeout=120, check=False)
-            ours, code = run.stdout.decode('utf-8', 'replace'), run.returncode
-        except subprocess.TimeoutExpired:
-            ours, code = 'error timed out after 120 s', 2
-        if theirs is None:
+        judge, why = 'pyarrow', None
+        if name in DOCUMENTED:
+            theirs.write_text(DOCUMENTED[name])
+        else:
+            why = reference_into(theirs, path)
+            if why and pq2ipc:
+                again = reference_into(theirs, path, pq2ipc)
+                judge, why = ('parquet-rs', None) if again is None else ('pyarrow', f'pyarrow: {why}; parquet-rs: {again}')
+        code = text_into([pqread, str(path)], ours)
+        said = 'error timed out after 120 s' if code is None else head_of(ours).strip()
+        if why:
             outcome = 'not counted'
-            detail = f'{why}; ours: ' + ('refused ' + ours.strip()[6:100] if code else 'read it')
+            detail = f'{why}; ours: ' + ('read it' if code == 0 else 'refused ' + said[6:100])
         elif code != 0:
-            outcome, detail = 'refused', ours.strip()[:160] or f'exit {code}'
-        elif ours == theirs:
+            outcome, detail = 'refused', said[:160] or f'exit {code}'
+        elif same(ours, theirs):
             outcome, detail = 'pass', 'as its documentation gives it; pyarrow differs' if name in DOCUMENTED else ''
             if judge != 'pyarrow':
                 detail = f'judged by {judge}'
-
         else:
-            head = lambda s: [ln for ln in s.splitlines() if not ln.startswith('field ')]  # noqa: E731
-            if head(ours) == head(theirs):
-                outcome = 'values'
-                detail = first_difference(ours, theirs, judge)
+            safe = name.replace('/', '__')
+            mine, right = ours.rename(report / f'{safe}.ours').read_text(errors='replace'), theirs.rename(report / f'{safe}.theirs').read_text()
+            body = lambda s: [ln for ln in s.splitlines() if not ln.startswith('field ')]  # noqa: E731
+            if body(mine) == body(right):
+                outcome, detail = 'values', first_difference(mine, right, judge)
             else:
                 outcome = 'differs'
-                detail = first_difference('\n'.join(head(ours)), '\n'.join(head(theirs)), judge)
-            safe = name.replace('/', '__')
-            (report / f'{safe}.ours').write_text(ours)
-            (report / f'{safe}.theirs').write_text(theirs)
+                detail = first_difference('\n'.join(body(mine)), '\n'.join(body(right)), judge)
         counts[outcome] = counts.get(outcome, 0) + 1
         if judge != 'pyarrow' and outcome != 'pass':
             detail = f'judged by {judge}: {detail}'
-        judged[judge] = judged.get(judge, 0) + (theirs is not None)
+        judged[judge] = judged.get(judge, 0) + (why is None)
         rows.append(f'{outcome:12} {name}' + (f'  {detail}' if detail else ''))
+    for left in (ours, theirs):
+        left.unlink(missing_ok=True)
     counted = sum(n for o, n in counts.items() if o != 'not counted')
     agree = counts.get('pass', 0) + counts.get('values', 0)
     rows.append('')
     rows.append(f'{agree} of {counted} files a reference reads give the same values ('
                 + ', '.join(f'{o} {n}' for o, n in sorted(counts.items())) + '; judged by '
                 + ', '.join(f'{j} {n}' for j, n in sorted(judged.items())) + ')')
+    whole = counts.get('pass', 0) == counted == COUNTED
+    if not whole:
+        rows.append(f'FAILED: {COUNTED} files are to pass')
+    rows.append(f'the most memory one reading held: {resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024:.0f} MB')
     text = '\n'.join(rows) + '\n'
     (report / 'summary.txt').write_text(text)
     print(text, end='')
-    return 0
+    return 0 if whole else 1
 
 
 if __name__ == '__main__':

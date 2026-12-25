@@ -13,15 +13,16 @@ For each file and codec, the outcome is one of:
   metadata     its footer states something the specification rules out (`footer_faults`);
   not written  the writer refuses a column type it does not write yet (reported).
 Files pyarrow does not read, and the two empty_data_pages files (whose original pyarrow reads
-wrongly), are left out. Writes REPORT_DIR/write-summary.txt and prints it; exit status 1 when a
-file written is anything but a pass."""
+wrongly), are left out. Writes REPORT_DIR/write-summary.txt and prints it; exit status 1 unless
+WRITTEN files are written and every one passes. Each reading is a process of its own, as in run.py."""
 import pathlib
-import subprocess
+import resource
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))  # -I leaves this directory off
-from run import DOCUMENTED, first_difference, reference  # noqa: E402
+from run import DOCUMENTED, first_difference, head_of, reference_into, same, text_into  # noqa: E402
 
+WRITTEN = 212   # at the pinned parquet-testing commit: 53 files in four codecs
 CODECS = {0: 'none', 1: 'snappy', 2: 'gzip', 7: 'lz4_raw'}
 
 
@@ -102,43 +103,47 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     files = sorted(p for p in data.rglob('*') if p.is_file() and '.parquet' in p.name)
     rows, counts = [], {}
+    theirs, again, said_into = work / 'theirs', work / 'again', work / 'said'
     for path in files:
         name = str(path.relative_to(data))
         if name in DOCUMENTED:
             continue
-        try:
-            theirs = reference(path)
-        except Exception:  # noqa: BLE001 -- a file pyarrow cannot read is left out
+        if reference_into(theirs, path):   # a file pyarrow cannot read is left out
             continue
         for codec, cname in CODECS.items():
             out = work / 'written.parquet'
             out.unlink(missing_ok=True)
-            run = subprocess.run([pqwrite, str(path), str(out), str(codec)], capture_output=True, timeout=120, check=False)
-            said = run.stdout.decode('utf-8', 'replace').strip()
-            if run.returncode == 3:
+            code = text_into([pqwrite, str(path), str(out), str(codec)], said_into)
+            said = head_of(said_into).strip()
+            if code == 3:
                 outcome, detail = 'not written', said[6:140]
-            elif run.returncode != 0:
-                outcome, detail = 'failed', said[:140] or f'pqwrite exit {run.returncode}'
+            elif code != 0:
+                outcome, detail = 'failed', said[:140] or f'pqwrite exit {code}'
             else:
-                try:
-                    again = reference(out)
-                    outcome = 'pass' if again == theirs else 'differs'
-                    detail = '' if again == theirs else first_difference(again, theirs)
-                    faults = footer_faults(out) if outcome == 'pass' else []
-                    if faults:
-                        outcome, detail = 'metadata', faults[0]
-                except Exception as e:  # noqa: BLE001 -- pyarrow refusing our file is the failure reported
-                    outcome, detail = 'failed', f'pyarrow: {type(e).__name__}: {str(e)[:120]}'
+                why = reference_into(again, out)
+                if why:
+                    outcome, detail = 'failed', f'pyarrow: {why}'
+                elif not same(again, theirs):
+                    outcome, detail = 'differs', first_difference(again.read_text(), theirs.read_text(), 'the original')
+                else:
+                    faults = footer_faults(out)
+                    outcome, detail = ('metadata', faults[0]) if faults else ('pass', '')
             counts[outcome] = counts.get(outcome, 0) + 1
             rows.append(f'{outcome:12} {cname:8} {name}' + (f'  {detail}' if detail else ''))
     written = sum(n for o, n in counts.items() if o != 'not written')
     rows.append('')
     rows.append(f'{counts.get("pass", 0)} of {written} files and codecs written read back the same in pyarrow ('
                 + ', '.join(f'{o} {n}' for o, n in sorted(counts.items())) + ')')
+    whole = counts.get('pass', 0) == written == WRITTEN
+    if not whole:
+        rows.append(f'FAILED: {WRITTEN} files are to be written and pass')
+    rows.append(f'the most memory one reading or writing held: {resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024:.0f} MB')
+    for left in (theirs, again, said_into):
+        left.unlink(missing_ok=True)
     text = '\n'.join(rows) + '\n'
     (report / 'write-summary.txt').write_text(text)
     print(text, end='')
-    return 0 if written and counts.get('pass', 0) == written else 1
+    return 0 if whole else 1
 
 
 if __name__ == '__main__':

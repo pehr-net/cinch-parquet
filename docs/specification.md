@@ -83,6 +83,14 @@ These are rules for writers that this reader does not hold a file to.
 - **b9.** An element with both a physical type and children reads as a group. A map's keys are stated
   as never null even where the file calls them optional. Duplicate keys are kept.
 
+## Where the references part
+
+A LIST whose repeated group has one field, itself repeated, and is not a LIST itself: by the text of
+the third rule that group is the element, so this reads a list of structs that hold a list. pyarrow 23
+refuses the file, and the Rust crate 60.2.0 reads a list of lists, without the struct. The values are
+the same three ways. The specification's own example has the inner group a LIST too, and there the
+question does not arise.
+
 ## Left out
 
 - **c1.** Checksums: a page's `crc` is not checked.

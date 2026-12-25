@@ -11,7 +11,7 @@ the case's reason. The first shows that the refusal is of the changed field. Wha
 the Rust `parquet` crate do with the changed file is reported beside it, and never judged. The
 files of PASSED_OVER carry an annotation a reader should pass over, and must read as their
 well-formed twins do. Where pyarrow refuses a valid file, STATED has the reading, worked out from
-the specification by hand: those of LISTS, and one twin. With
+the specification by hand: two of LISTS, and one twin. With
 --observe nothing is judged: the report says what a pqread does with each file.
 
 Every program reads under a limit of time and memory, since a changed count can ask for either,
@@ -210,12 +210,13 @@ def listed(rep_bits, rep=REPEATED):
     return parquet([c], 1, schema=[{4: 'schema', 5: I32(1)}, {3: I32(REQUIRED), 4: 'g', 5: I32(1), 6: I32(3), 10: {LIST: {}}}, c['element']])
 
 
-def repeated_twice(middle):
-    """One row, whose list `g` holds one group `middle`, whose own repeated field holds 7, 8 and 9."""
+def repeated_twice(middle, **annotation):
+    """One row, whose list `g` holds one group `middle`, whose own repeated field holds 7, 8 and 9;
+    `annotation` is `middle`'s."""
     body = levels(varint(1 << 1) + b'\0' + varint(2 << 1) + b'\2') + levels(varint(3 << 1) + b'\2') + le([7, 8, 9], 4)
     c = column('x', INT32, page(body, 3, PLAIN), 3, rep=REPEATED, path=['g', middle, 'x'])
     return parquet([c], 1, schema=[{4: 'schema', 5: I32(1)}, {3: I32(REQUIRED), 4: 'g', 5: I32(1), 6: I32(3), 10: {LIST: {}}},
-                                   {3: I32(REPEATED), 4: middle, 5: I32(1)}, c['element']])
+                                   {3: I32(REPEATED), 4: middle, 5: I32(1), **({10: annotation['logical']} if annotation else {})}, c['element']])
 
 
 def one_int(**element):
@@ -378,10 +379,12 @@ PASSED_OVER = [
 ]
 # LogicalTypes.md's third backward-compatibility rule for lists, under the names writers give the group.
 LISTS = [
+    ('list-of-lists', "the specification's example: the repeated group is a LIST itself", repeated_twice('array', logical={LIST: {}})),
     ('list-of-repeated', 'a LIST whose repeated group `element` holds one repeated field', repeated_twice('element')),
     ('list-of-array', 'the same, the group named `array`', repeated_twice('array')),
 ]
-# What a file reads as where pyarrow 23 refuses it. -5 in 17 bytes, one more than pyarrow takes, is
+# What a file reads as where pyarrow 23 refuses it, by the specification's text. The crate reads the two
+# lists as lists of lists, without the group between. -5 in 17 bytes, one more than pyarrow takes, is
 # the `fb` and fifteen `ff` of Arrow's 16, low byte first. The third rule makes the repeated group
 # itself the element, required, and the repeated field in it a list of its own.
 STATED = {
@@ -488,15 +491,15 @@ def main():
         return rows, bool(faults)
 
     def same(case):
-        """The lines of a file that must read as `good` does, or as STATED says where `good` is None."""
+        """The lines of a file that must read as `good` does, or as STATED or pyarrow has it where `good` is None."""
         name, what, good, crafted = case
         ours, twin = where / f'{name}.parquet', where / f'{name}.good.parquet'
         ours.write_bytes(crafted)
         ran = run([pqread, str(ours)])
         if good is None:
-            wanted = STATED[name]
-            failed = ran[0] != 0 or plain(ran[2]) != wanted
             others = [(who, run([sys.executable, '-I', __file__, '--read', who, str(ours), pq2ipc])) for who in ('pyarrow', 'parquet-rs')]
+            wanted = STATED.get(name) or plain(others[0][1][2])
+            failed = ran[0] != 0 or plain(ran[2]) != wanted
         else:
             twin.write_bytes(good)
             code, wanted, whole, _ = run([pqread, str(twin)])
