@@ -56,6 +56,11 @@
     }
    ]
   },
+  "stage3": {
+   "help": "the test suite (tests/malformed.cinch) built by Stage 3 and run; argument: the optimisation level (2)",
+   "sandbox": "build",
+   "script": "steps/stage3.sh"
+  },
   "conformance": {
    "help": "the reader and the writer on every parquet-testing file, against pyarrow; the report into scratch/conformance/; argument: the optimisation level (2)",
    "sandbox": "build",

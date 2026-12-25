@@ -25,7 +25,7 @@ projects, or the Cinch project. Where this reader and the format disagree, the b
 | Nested: optional and repeated groups, the LIST and MAP conventions and their backward-compatibility rules, a MAP of keys only | Written | conformance |
 | LZO, Brotli, BIT_PACKED levels, encrypted footers and columns | Refused with an error naming what stopped it | No reference here reads a file that needs one |
 | Writer: flat columns (booleans, integers of 8 to 64 bits, floats, date32, timestamps, strings, binaries), nullable or not, PLAIN values and RLE definition levels, one page per column chunk and one row group per batch; uncompressed, Snappy, gzip, LZ4 raw | Written | pyarrow reads every written file as it reads the original (below) |
-| Writer: nested types, decimals, half floats, dictionary and delta encodings, several pages a chunk, statistics; Zstandard | Next | Zstandard waits for a compressor in Cinch's standard library, which only decodes it |
+| Writer: nested types, decimals, half floats, dictionary and delta encodings, several pages a chunk, statistics; Zstandard | Next | Zstandard waits for a sound compressor: other decoders refuse frames from the one in Cinch's standard library (friction 49) |
 | Benchmarks against the `parquet` crate and pyarrow | Written | "Speed" |
 
 **Conformance: all 84 parquet-testing files that a reference reads give the same schema and the
@@ -167,10 +167,10 @@ Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the
 
 Where the time goes, by callgrind on `profile.cinch` (one read of the uncompressed file):
 12.7G instructions before the hot loops were rewritten, 3.5G after. Most of what is left is
-reference counting around per-value calls (friction a9) and bit-unpacking of dictionary
+reference counting around per-value calls (friction 41 and 43) and bit-unpacking of dictionary
 indices wider than 8 bits, one value at a time. pages:none is copying alone, and this reader
 copies each page twice (out of the file, then as its "decompressed" form) where the crate
-shares the buffer. The codecs are the standard library's (friction a10): on the gzip file,
+shares the buffer. The codecs are the standard library's (friction 42): on the gzip file,
 decompression is nearly all of this reader's time. Reconnaissance on one machine and one
 table shape: what it tells is where the time goes, not how other files will fare.
 
@@ -187,6 +187,7 @@ table shape: what it tells is where the time goes, not how other files will fare
   ```
   run.py fetch              # parquet-testing at its pin, competitors/' and routes/crates' crates, once
   run.py lock               # the lockfiles fetch resolved, brought back to commit
+  run.py stage3             # the test suite: malformed pages and footers
   run.py conformance        # every parquet-testing file, read here and by pyarrow; the report into scratch/conformance/
   run.py prove              # the claims port.json states, and their false versions refused; into proofs/result.json
   run.py compare            # this reader, the parquet crate and pyarrow, timed (a timing step)
@@ -218,40 +219,28 @@ table shape: what it tells is where the time goes, not how other files will fare
 
 ## Friction met
 
-What made Cinch harder than its materials promised, sent with the smallest program that shows
-it to Cinch's friction log, `friction.md` in cinch-patch-series (through the hub session that
-keeps it; not written there from here). Each was checked again on the patched Stage 3 of
-2026-12-23:
+What made Cinch harder than its materials promised, by number in Cinch's friction log,
+`friction.md` in cinch-patch-series (through the hub session that keeps it; not written there
+from here). Each entry there has the smallest program that shows it and what the pinned compiler
+does with it today.
 
-- a7. A name whose segment after a hyphen starts with a digit (`gather-32`) is read as
-  `gather - 32`; the messages are "the parser cannot model this declaration" and, at the use,
-  "unknown name gather". The log's item 37.
-- a8. `wrapping-shr-i64 x 3` takes a literal shift, but a computed shift must be converted
-  with `wrapping-i64-to-u32`; the error is "type mismatch: expected U32, found I64" at the
-  call, naming no conversion.
-- a9. Each call that takes a `Bytes` argument costs a reference-count increment and decrement,
-  even where the callee is inlined, so a per-value helper (a word load, a store) costs a pair
-  per value: 12.7M `rc.dup.obj` calls in one read before the hot loops were rewritten to load
-  and store words directly. This is cinch-flatbuffers' finding about builders, met again in a
-  reader (its README, "Speed").
-- a10. `Text.Gzip` decodes at about 1 MB/s: 37 s for the 40 MB of pages in the bench's gzip
-  file, against 0.10 s in the `parquet` crate (flate2 over zlib-rs), 374 times as long.
-  Snappy takes 8.4 times the crate's time, Zstandard 6.5, LZ4 11.6 (the table above). `Text.Zstd` has no
-  compressor, so the writer cannot write Zstandard.
-
-Rules learnt by compiling, which the compiler now states plainly where it refuses:
-
-- a1. Constructor names are global across imports: two modules that both export `TInt` cannot
-  both be imported whole. The message names both modules and both ways out (`as`, `hiding`).
-- a2. `data` and `of` are reserved and cannot name a variable; the message says so.
-- a4. `data/nat`'s `to-i64` needs evidence that the `Nat` fits in an `I64`; the message gives three ways
-  to supply it.
-- a6. A loop is recursion with a `Nat` fuel argument, so every loop over bytes or pages
-  carries a fuel count that the reader's own bounds already guarantee.
-
-Two refusals met in the reader did not reproduce in a small program and are not reported:
-a multi-line `let x = if ... then ... else (case ...)` (a3), and recursion through a schema
-tree's children (a5). Both were rewritten (a helper function; a `Nat` depth through the cycle).
+- **37.** A name whose segment after a hyphen starts with a digit (`gather-32`) is read as
+  `gather - 32`, and the messages do not say so.
+- **40.** A computed shift must be converted with `wrapping-i64-to-u32`; the error names no
+  conversion.
+- **41 and 43.** Reference counting around per-value calls: a checked load nested in a tail call's
+  argument, and a store helper given a `Bytes`. There were 12.7M `rc.dup.obj` calls in one read before the
+  hot loops were rewritten to load and store words directly.
+- **42.** The standard library's decompressors, against the `parquet` crate's: gzip takes 374 times as long
+  (37 s for the 40 MB of pages in the bench's file), LZ4 11.6, Snappy 8.4, Zstandard 6.5 (the table above).
+- **49.** The standard library's Zstandard compressor writes frames other decoders refuse, so
+  the writer does not offer Zstandard.
+- **86.** Upstream's codemod for its renames works only inside upstream's own tree.
+- **88.** Two imported modules that export one short name are refused at the import line.
+- **99.** An import by selection also lends the module's last segment as a qualifier, so
+  `parquet/bytes` clashes with `data/bytes` under the alias `bytes`.
+- **119.** The seed compiler refuses a range proof in cinch-arrow's `buf-slice` that Stage 3 accepts,
+  so this port builds on Stage 3 only.
 
 ## Layout
 
