@@ -104,6 +104,12 @@ judged.
 exact wording, with what is left out, is in `port.json` under `proofs`; what they rest on is under
 `environment`.
 
+**Do not read these as proved until this line is gone.** That compiler carried two patches, 0003 and
+0009, now held back: each could keep a proof about a buffer's contents after the buffer was written.
+None of the claims below is known to be wrong, and by reading none is of that kind: they speak of
+lengths and of integers. A later commit, `8280ef8`, not merged here, passed all nine on Cinch
+`dd48b4847` with no patches; this one has not been checked that way.
+
 | Claim | State | In short |
 | --- | --- | --- |
 | `parser/bounds`, `parser/no-fault` | Proved | No footer or page header makes the metadata parser read out of bounds or trap |
