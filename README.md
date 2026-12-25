@@ -230,8 +230,6 @@ table shape: what it tells is where the time goes, not how other files will fare
 - **Friction goes to `friction.md` in cinch-patch-series**, through the hub session that keeps it.
 - **Licence.** Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). parquet-testing is
   Apache-2.0 (its `LICENSE.txt` at the pin), read on the VM and never copied here.
-- **Where it lives.** `origin` is `https://github.com/pehr-net/cinch-parquet`, a
-  private copy on our own Forgejo that is the backup. There is no public copy.
 
 ## Friction met
 
@@ -270,7 +268,7 @@ does with it today.
 | `proofs/` | `metadata-check`, `pages-check` and `values-check`, the programs whose Stage 3 builds discharge the claims; `false/`, wrong versions that must be refused; `result.json`, the last `prove` run |
 | `conformance/malformed.py`, `tests/malformed.cinch` | The crafted files, and crafted pages given to the decoders directly |
 | `profile.cinch` | Reads a file `K` times and nothing else, for a profiler (the `profile` step) |
-| `compare.cinch`, `bench/` | The bench: `pages` (decompression alone), `routes` (the crate and pyarrow as the routes call them), `make.py` (the files), `compare.py` (medians and the record), `record.py` (private-runner's portbench copy) |
+| `compare.cinch`, `bench/` | The bench: `pages` (decompression alone), `routes` (the crate and pyarrow as the routes call them), `make.py` (the files), `compare.py` (medians and the record), `record.py` (a copy of the maintainers' tooling) |
 | `competitors/` | The plain Rust around the `parquet` crate that the routes' bridge builds in, and `pq2ipc`, the crate as conformance's second judge; built on the VM only |
 | `routes/crates/` | The routes' crates manifest and lockfile: configuration only |
 | `port.json`, `steps/` | What ships to the machine set aside for Cinch, and the steps run there |
