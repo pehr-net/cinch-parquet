@@ -1,7 +1,7 @@
 {
- "date": "2026-12-25T13:47:02-0600",
- "port_commit": "c49243c17",
- "machine": "cincha",
+ "date": "2026-12-25T16:09:15-0600",
+ "port_commit": "6f05e7cc6",
+ "machine": "cinchb",
  "opt": 2,
  "compiler": {
   "name": "Cinch Stage 3",
@@ -9,9 +9,9 @@
   "upstream_date": "2026-12-24",
   "patches": [],
   "tree_diff_sha256": null,
-  "stage3_sha256": "f8eb992e6eb09eedbdcd7b552e421fa644b514d3fac741a731e42035c51b7a5d",
-  "driver_sha256": "2be93aa7868957d6b370bb8e2f9311badc6670afb3dcee47d9deba0e6349cd19",
-  "driver_key": "decb48720986a595",
+  "stage3_sha256": "34daddd195625ed613a2c95cbb310ffd1e82a20e470bc2080ffb42f0abe835b3",
+  "driver_key": "ecb64c664da5bf84",
+  "driver_sha256": "8b2b4e3adc6faa50ee1a6e4ce87ffda7227d4fbcc9f6d490ac234c1104feaddd",
   "target": "x86_64-pc-linux-gnu",
   "llvm": "Ubuntu clang version 21.1.8 (6ubuntu1)",
   "os": "Ubuntu 26.04.1 LTS"
@@ -51,7 +51,7 @@
    "reasons": [],
    "files": {
     "parquet/alp.cinch": "11760f9cb5f6410837e5c1759afa708231c3d34e",
-    "parquet/assemble.cinch": "01af555cc7fbfc2a121071addd38555b09e00cea",
+    "parquet/assemble.cinch": "208ba196b3d3725424e51e912736cb8203a04bfe",
     "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
     "parquet/codec.cinch": "9eb7a0914e80addfc2110c3021284f64c36eb81e",
     "parquet/column.cinch": "7113e6512d28ae78932eedad91820f8a7720cf82",
@@ -107,7 +107,7 @@
    "reasons": [],
    "files": {
     "parquet/alp.cinch": "11760f9cb5f6410837e5c1759afa708231c3d34e",
-    "parquet/assemble.cinch": "01af555cc7fbfc2a121071addd38555b09e00cea",
+    "parquet/assemble.cinch": "208ba196b3d3725424e51e912736cb8203a04bfe",
     "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
     "parquet/codec.cinch": "9eb7a0914e80addfc2110c3021284f64c36eb81e",
     "parquet/column.cinch": "7113e6512d28ae78932eedad91820f8a7720cf82",
@@ -151,7 +151,7 @@
    "reasons": [],
    "files": {
     "parquet/alp.cinch": "11760f9cb5f6410837e5c1759afa708231c3d34e",
-    "parquet/assemble.cinch": "01af555cc7fbfc2a121071addd38555b09e00cea",
+    "parquet/assemble.cinch": "208ba196b3d3725424e51e912736cb8203a04bfe",
     "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
     "parquet/codec.cinch": "9eb7a0914e80addfc2110c3021284f64c36eb81e",
     "parquet/column.cinch": "7113e6512d28ae78932eedad91820f8a7720cf82",
