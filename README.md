@@ -123,7 +123,7 @@ exact wording, with what is left out, is in `port.json` under `proofs`; what the
 | `kernel/no-overflow` | Partly proved | No count or width overflows on its way to a size or position in the run-length, bit-packed and delta decoders; that each decoder asks first is tested |
 | `kernel/bounded-output` | Partly proved | A buffer made by the reader's own allocator is within the limit; that every buffer is made there is not proved |
 | `kernel/matches-reference` | Partly proved | One value's arithmetic is the format's in each encoding, ALP's integer step included; the loops around it are tested by conformance |
-| `effects/pure-core`, `effects/capability-only`, `effects/foreign-listed` | Checked from the source | The reader and writer do no I/O and reach no C symbol, apart from the prims of cinch-arrow's `arrow/buf` and one import, which the claims name and trust |
+| `effects/pure-core`, `effects/capability-only`, `effects/foreign-listed` | Checked from the source | The reader and writer do no I/O and reach no C symbol, apart from the prims of cinch-arrow's `arrow/view` and `arrow/buf` and one import, which the claims name and trust |
 
 ## Speed
 
@@ -195,8 +195,8 @@ table shape: what it tells is where the time goes, not how other files will fare
 ## Working here
 
 - **Cinch never runs on the workstation**, nor anything fetched for it. `port.json` names the
-  files that go to the machine set aside for Cinch (with cinch-arrow's `arrow/array.cinch` and
-  `arrow/buf.cinch`, from the sibling checkout, into the tree's `arrow/`) and the steps run
+  files that go to the machine set aside for Cinch (with cinch-arrow's array and IPC
+  modules, from the sibling checkout, into the tree's `arrow/`) and the steps run
   there, each a script of this repository's in `steps/`, run in the shipped tree inside a
   sandbox (build: no network; fetch: no private network, and it runs nothing it downloads). A
   porting driver, `run.py`, ships the tree and runs a step through the runner its user

@@ -19,7 +19,7 @@
 -- 64 a bad command line.
 
 import arrow/array (arr-binary, arr-bool, arr-children, arr-fixed, arr-float, arr-int, arr-range, arr-utf8-raw, arr-valid, ArrowArray, ArrowType, Batch, Field, fields-list, Micro, Milli, Nano, Second, Table, TBinary, TBool, TDate, TDecimal, TDuration, TFixedBinary, TFloat, TimeUnit, TInt, TLargeBinary, TLargeUtf8, TList, TMap, TNull, TStruct, TTime, TTimestamp, TUtf8)
-import arrow/buf (Buf, buf-bytes, nat-of)
+import arrow/buf (ArrowError, Buf, buf-bytes, nat-of)
 import data/bytes as bytes
 import data/bytes-builder (BytesBuilder)
 import data/bytes-builder as bytes-builder
@@ -95,10 +95,15 @@ push-hex bb b i k =
       let bb2 = bytes-builder/push-u8 (bytes-builder/push-u8 bb (wrapping-i64-to-u8 (hex-digit (wrapping-shr-i64 v 4)))) (wrapping-i64-to-u8 (hex-digit (bit-and-i64 v 15))) in
       push-hex bb2 b (wrapping-add-i64 i 1) (k - 1)
 
-push-bytes: BytesBuilder %1 -> String -> Option Buf -> BytesBuilder
+-- | A slot the accessor refused: no value and no null, so it matches neither.
+refused: BytesBuilder %1 -> BytesBuilder
+refused bb = push-str bb "\"?\""
+
+push-bytes: BytesBuilder %1 -> String -> Result ArrowError (Option Buf) -> BytesBuilder
 push-bytes bb tag ob = case ob of
-  None -> push-str bb "null"
-  Some b ->
+  Err _ -> refused bb
+  Ok None -> push-str bb "null"
+  Ok (Some b) ->
     let raw = buf-bytes b in
     push-str (push-hex (push-str (push-str bb "\"") tag) raw 0 (nat-of (bytes/len-i64 raw))) "\""
 
@@ -110,10 +115,11 @@ push-word bb x shift k =
       let v = bit-and-i64 (wrapping-u64-to-i64 (wrapping-shr-u64 (wrapping-i64-to-u64 x) (wrapping-i64-to-u32 shift))) 15 in
       push-word (bytes-builder/push-u8 bb (wrapping-i64-to-u8 (hex-digit v))) x (wrapping-sub-i64 shift 4) (k - 1)
 
-push-float: BytesBuilder %1 -> Option F64 -> BytesBuilder
+push-float: BytesBuilder %1 -> Result ArrowError (Option F64) -> BytesBuilder
 push-float bb ov = case ov of
-  None -> push-str bb "null"
-  Some f ->
+  Err _ -> refused bb
+  Ok None -> push-str bb "null"
+  Ok (Some f) ->
     if is-na-nf64 f then push-str bb "\"nan\""
       else push-str (push-word (push-str bb "\"f") (wrapping-u64-to-i64 (f64-bits f)) 60 16) "\""
 
@@ -121,30 +127,38 @@ push-float bb ov = case ov of
 value: Nat -> BytesBuilder %1 -> ArrowArray -> I64 -> BytesBuilder
 value d bb a i =
   if d == 0 then push-str bb "\"?\""
-    else if not (arr-valid a i) then push-str bb "null"
-    else case a.kind of
-      TBool -> push-str bb (case arr-bool a i of
-        Some True -> "true"
-        Some False -> "false"
-        None -> "null")
-      TInt 64 False -> (case arr-int a i of
-        Some x -> push-str bb (string/from-u64 (wrapping-i64-to-u64 x))
-        None -> push-str bb "null")
-      TFloat _ -> push-float bb (arr-float a i)
-      TDecimal _ _ _ -> push-bytes bb "d" (arr-fixed a i)
-      TUtf8 -> push-bytes bb "x" (arr-utf8-raw a i)
-      TBinary -> push-bytes bb "x" (arr-binary a i)
-      TFixedBinary _ -> push-bytes bb "x" (arr-fixed a i)
-      TList _ -> (case (arr-range a i, arr-children a) of
-        (Some (s, e), Cons c Nil) -> push-str (items (d - 1) (push-str bb "[") c s (nat-of (wrapping-sub-i64 e s)) True False) "]"
-        _ -> push-str bb "\"?\"")
-      TMap _ _ -> (case (arr-range a i, arr-children a) of
-        (Some (s, e), Cons c Nil) -> push-str (items (d - 1) (push-str bb "[") c s (nat-of (wrapping-sub-i64 e s)) True True) "]"
-        _ -> push-str bb "\"?\"")
-      TStruct fs -> push-str (members (d - 1) (push-str bb "{") (fields-list fs) (arr-children a) i True) "}"
-      _ -> (case arr-int a i of
-        Some x -> push-str bb (string/from-i64 x)
-        None -> push-str bb "\"?\"")
+    else case arr-valid a i of
+      Err _ -> refused bb
+      Ok False -> push-str bb "null"
+      Ok True -> held (d - 1) bb a i
+
+-- | Slot `i` of `a`, known not to be null; what it holds goes `d` levels deeper at most.
+held: Nat -> BytesBuilder %1 -> ArrowArray -> I64 -> BytesBuilder
+held d bb a i = case a.kind of
+    TBool -> push-str bb (case arr-bool a i of
+      Ok (Some True) -> "true"
+      Ok (Some False) -> "false"
+      Ok None -> "null"
+      Err _ -> "\"?\"")
+    TInt 64 False -> (case arr-int a i of
+      Ok (Some x) -> push-str bb (string/from-u64 (wrapping-i64-to-u64 x))
+      Ok None -> push-str bb "null"
+      Err _ -> refused bb)
+    TFloat _ -> push-float bb (arr-float a i)
+    TDecimal _ _ _ -> push-bytes bb "d" (arr-fixed a i)
+    TUtf8 -> push-bytes bb "x" (arr-utf8-raw a i)
+    TBinary -> push-bytes bb "x" (arr-binary a i)
+    TFixedBinary _ -> push-bytes bb "x" (arr-fixed a i)
+    TList _ -> (case (arr-range a i, arr-children a) of
+      (Ok (Some (s, e)), Cons c Nil) -> push-str (items d (push-str bb "[") c s (nat-of (wrapping-sub-i64 e s)) True False) "]"
+      _ -> push-str bb "\"?\"")
+    TMap _ _ -> (case (arr-range a i, arr-children a) of
+      (Ok (Some (s, e)), Cons c Nil) -> push-str (items d (push-str bb "[") c s (nat-of (wrapping-sub-i64 e s)) True True) "]"
+      _ -> push-str bb "\"?\"")
+    TStruct fs -> push-str (members d (push-str bb "{") (fields-list fs) (arr-children a) i True) "}"
+    _ -> (case arr-int a i of
+      Ok (Some x) -> push-str bb (string/from-i64 x)
+      _ -> refused bb)
 
 -- | `k` slots of `c` from `s`, comma-separated; `pairs` writes a map entry
 -- (a struct of key and value) as [key, value].
