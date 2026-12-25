@@ -212,21 +212,25 @@ none-above levs maxl i k =
     else none-above levs maxl (wrapping-add-i64 i 1) (k - 1)
 
 -- | How many of the `n` levels from `at` are `maxdef`: the page's values.
-present: Bytes -> I64 -> I64 -> I64 -> I64 -> Nat -> I64
-present defs maxdef at i acc k =
+present-in: Bytes -> I64 -> I64 -> I64 -> I64
+present-in defs maxdef at n =
+  let defs8 = last8 defs in
+  present defs defs8 maxdef at 0 0 (nat-of n)
+
+present: (defs: Bytes) -> (defs8: { l: I64 | l + 8 <= bytes/len-i64 defs }) -> I64 -> I64 -> I64 -> I64 -> Nat -> I64
+present defs defs8 maxdef at i acc k =
   if k == 0 then acc
     else
       let j = wrapping-add-i64 at i in
-      let defs-last8 = last8 defs in
-      if 8 <= k && 0 <= maxdef && maxdef < 256 && 0 <= j && j <= defs-last8 then
+      if 8 <= k && 0 <= maxdef && maxdef < 256 && 0 <= j && j <= defs8 then
           -- Eight levels a word: the bytes equal to `maxdef` are the zero bytes of `x`, and a
           -- byte is nonzero exactly when its high bit is set in `nz`.
           let w = wrapping-u64-to-i64 (bytes/load-le64-at defs j) in
           let x = bit-xor-i64 w (wrapping-mul-i64 maxdef 72340172838076673) in
           let nz = bit-or-i64 (wrapping-add-i64 (bit-and-i64 x 9187201950435737471) 9187201950435737471) x in
           let differ = u32-to-i64 (count-ones-i64 (bit-and-i64 nz (bit-not-i64 9187201950435737471))) in
-          present defs maxdef at (wrapping-add-i64 i 8) (wrapping-add-i64 acc (wrapping-sub-i64 8 differ)) (k - 8)
-        else present defs maxdef at (wrapping-add-i64 i 1)
+          present defs defs8 maxdef at (wrapping-add-i64 i 8) (wrapping-add-i64 acc (wrapping-sub-i64 8 differ)) (k - 8)
+        else present defs defs8 maxdef at (wrapping-add-i64 i 1)
           (if eq-i64 (u8-at defs j) maxdef then wrapping-add-i64 acc 1 else acc) (k - 1)
 
 -- | One page's `n` levels appended, the repetition levels from [rp, re) of `body` and the
@@ -264,7 +268,7 @@ page-v1 acc0 body h ptype w maxdef maxrep total dict =
       case page-levels acc0 body 4 p1 (wrapping-add-i64 p1 4) p2 maxdef maxrep n of
         None -> Err "levels do not decode"
         Some acc ->
-          let count = if 0 < maxdef then present acc.adefs maxdef at 0 0 (nat-of n) else n in
+          let count = if 0 < maxdef then present-in acc.adefs maxdef at n else n in
           case values acc ptype w h.encoding body p2 (bytes/len-i64 body) count dict of
             Err e -> Err e
             Ok a ->
@@ -289,7 +293,7 @@ page-v2 acc0 file pos h codec ptype w maxdef maxrep total dict =
           case body of
             None -> Err (string/concat "data page v2 does not decompress: " (codec-name codec))
             Some b ->
-              let count = if 0 < maxdef then present acc.adefs maxdef at 0 0 (nat-of n) else n in
+              let count = if 0 < maxdef then present-in acc.adefs maxdef at n else n in
               case values acc ptype w h.encoding b 0 (bytes/len-i64 b) count dict of
                 Err e -> Err e
                 Ok a ->
@@ -408,7 +412,8 @@ push-value acc src s len j =
 -- once; a second copies the values and writes their offsets.
 plain-strings: Acc -> Bytes -> I64 -> I64 -> I64 -> I64 -> Nat -> Result String Acc
 plain-strings acc0 body p end j count k =
-  let total = plain-total body p end 0 k in
+  let body4 = last4 body in
+  let total = plain-total body body4 p end 0 k in
   if total < 0 then Err "PLAIN byte array outside the page"
     else if not (data-fits acc0 total) then Err (past-limit "byte-array data" (data-limit acc0))
     else
@@ -416,37 +421,49 @@ plain-strings acc0 body p end j count k =
       let used = nd acc in
       let buf = grow acc.adata used (wrapping-add-i64 used total) (data-limit acc) in
       let o = wrapping-mul-i64 4 (wrapping-add-i64 (nvals acc) 1) in
-      let fin = plain-copy buf used body p acc.aoffs o k in
+      let offs = acc.aoffs in
+      let offs4 = last4 offs in
+      let buf8 = last8 buf in
+      let buf16 = last16 buf in
+      let body8 = last8 body in
+      let body16 = last16 body in
+      let fin = plain-copy buf buf8 buf16 used body body4 body8 body16 p offs offs4 o k in
       let _ = set-le64 acc.st 16 fin in
       advance (with-data acc buf) count
 
-plain-total: Bytes -> I64 -> I64 -> I64 -> Nat -> I64
-plain-total body p end acc k =
+-- The loops below take the limit of each buffer they read or write as an argument, found once by
+-- their caller: finding it again for every value costs more than the load it guards.
+
+-- | The 32-bit word at `i` of `b`, whose limit is `lim`; 0 outside the bytes.
+#[inline(always)]
+word-in: (b: Bytes) -> (lim: { l: I64 | l + 4 <= bytes/len-i64 b }) -> I64 -> I64
+word-in b lim i = if 0 <= i && i <= lim then u32-to-i64 (bytes/load-le32-at b i) else 0
+
+plain-total: (body: Bytes) -> (body4: { l: I64 | l + 4 <= bytes/len-i64 body }) -> I64 -> I64 -> I64 -> Nat -> I64
+plain-total body body4 p end acc k =
   if k == 0 then acc
     else
-      let len = le32-at body p in
+      let len = word-in body body4 p in
       let s = wrapping-add-i64 p 4 in
       if wrapping-sub-i64 end p < 4 || wrapping-sub-i64 end s < len then -1
-        else plain-total body (wrapping-add-i64 s len) end (wrapping-add-i64 acc len) (k - 1)
+        else plain-total body body4 (wrapping-add-i64 s len) end (wrapping-add-i64 acc len) (k - 1)
 
-plain-copy: Bytes -> I64 -> Bytes -> I64 -> Bytes -> I64 -> Nat -> I64
-plain-copy buf pos body p offs o k =
+plain-copy: (buf: Bytes) -> (buf8: { l: I64 | l + 8 <= bytes/len-i64 buf }) -> (buf16: { l: I64 | l + 16 <= bytes/len-i64 buf }) -> I64
+  -> (body: Bytes) -> (body4: { l: I64 | l + 4 <= bytes/len-i64 body }) -> (body8: { l: I64 | l + 8 <= bytes/len-i64 body }) -> (body16: { l: I64 | l + 16 <= bytes/len-i64 body }) -> I64
+  -> (offs: Bytes) -> (offs4: { l: I64 | l + 4 <= bytes/len-i64 offs }) -> I64 -> Nat -> I64
+plain-copy buf buf8 buf16 pos body body4 body8 body16 p offs offs4 o k =
   if k == 0 then pos
     else
-      let len = le32-at body p in
+      let len = word-in body body4 p in
       let next = wrapping-add-i64 pos len in
       let from = wrapping-add-i64 p 4 in
       -- inline store, friction 43: back to the helper once patched
-      let buf-last16 = last16 buf in
-      let body-last16 = last16 body in
-      let _ = if 0 <= len && len <= 16 && 0 <= pos && pos <= buf-last16 && 0 <= from && from <= body-last16 then
+      let _ = if 0 <= len && len <= 16 && 0 <= pos && pos <= buf16 && 0 <= from && from <= body16 then
                 let lo = bytes/load-le64-at body from in
                 let _ = bytes/store-le64-at buf pos lo in
                 let d8 = wrapping-add-i64 pos 8 in
                 let s8 = wrapping-add-i64 from 8 in
-                let buf-last8 = last8 buf in
-                let body-last8 = last8 body in
-                if 8 < len && 0 <= d8 && 0 <= s8 && d8 <= buf-last8 && s8 <= body-last8 then
+                if 8 < len && 0 <= d8 && 0 <= s8 && d8 <= buf8 && s8 <= body8 then
                     let hi = bytes/load-le64-at body s8 in
                     bytes/store-le64-at buf d8 hi
                   else ()
@@ -456,9 +473,8 @@ plain-copy buf pos body p offs o k =
       -- inline store, friction 43: back to the helper once patched
       let put-i = o in
       let put-v = next in
-      let offs-last4 = last4 offs in
-      let _ = if 0 <= put-i && put-i <= offs-last4 then bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
-      plain-copy buf next body (wrapping-add-i64 (wrapping-add-i64 p 4) len) offs (wrapping-add-i64 o 4) (k - 1)
+      let _ = if 0 <= put-i && put-i <= offs4 then bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
+      plain-copy buf buf8 buf16 next body body4 body8 body16 (wrapping-add-i64 (wrapping-add-i64 p 4) len) offs offs4 (wrapping-add-i64 o 4) (k - 1)
 
 with-data: Acc -> Bytes -> Acc
 with-data acc buf =
@@ -486,38 +502,44 @@ entry-pos i w = wrapping-mul-i64 i w
 
 gather-fixed: Bytes -> I64 -> I64 -> Bytes -> I64 -> Bytes -> I64 -> Nat -> Bool
 gather-fixed out at w dv dn idx j k =
-  if eq-i64 w 4 then gather-le32 out (wrapping-mul-i64 at 4) dv dn idx 0 k
-    else if eq-i64 w 8 then gather-le64 out (wrapping-mul-i64 at 8) dv dn idx 0 k
+  if eq-i64 w 4 then
+      let out4 = last4 out in
+      let dv4 = last4 dv in
+      let idx4 = last4 idx in
+      gather-le32 out out4 (wrapping-mul-i64 at 4) dv dv4 dn idx idx4 0 k
+    else if eq-i64 w 8 then
+      let out8 = last8 out in
+      let dv8 = last8 dv in
+      let idx4 = last4 idx in
+      gather-le64 out out8 (wrapping-mul-i64 at 8) dv dv8 dn idx idx4 0 k
     else gather-any out at w dv dn idx j k
 
 -- | Dictionary entries of 4 and 8 bytes move as one word each; other widths are copied.
-gather-le32: Bytes -> I64 -> Bytes -> I64 -> Bytes -> I64 -> Nat -> Bool
-gather-le32 out o dv dn idx q k =
+gather-le32: (out: Bytes) -> (out4: { l: I64 | l + 4 <= bytes/len-i64 out }) -> I64 -> (dv: Bytes) -> (dv4: { l: I64 | l + 4 <= bytes/len-i64 dv }) -> I64
+  -> (idx: Bytes) -> (idx4: { l: I64 | l + 4 <= bytes/len-i64 idx }) -> I64 -> Nat -> Bool
+gather-le32 out out4 o dv dv4 dn idx idx4 q k =
   if k == 0 then True
     else
-      let i = le32-at idx q in
+      let i = word-in idx idx4 q in
       if dn <= i then False
         else
           -- inline store, friction 43: back to the helper once patched
           let put-i = o in
-          let put-v = (le32-at dv (entry-pos i 4)) in
-          let out-last4 = last4 out in
-          let _ = if 0 <= put-i && put-i <= out-last4 then bytes/store-le32-at out put-i (wrapping-i64-to-u32 put-v) else () in
-          gather-le32 out (wrapping-add-i64 o 4) dv dn idx (wrapping-add-i64 q 4) (k - 1)
+          let put-v = (word-in dv dv4 (entry-pos i 4)) in
+          let _ = if 0 <= put-i && put-i <= out4 then bytes/store-le32-at out put-i (wrapping-i64-to-u32 put-v) else () in
+          gather-le32 out out4 (wrapping-add-i64 o 4) dv dv4 dn idx idx4 (wrapping-add-i64 q 4) (k - 1)
 
-gather-le64: Bytes -> I64 -> Bytes -> I64 -> Bytes -> I64 -> Nat -> Bool
-gather-le64 out o dv dn idx q k =
+gather-le64: (out: Bytes) -> (out8: { l: I64 | l + 8 <= bytes/len-i64 out }) -> I64 -> (dv: Bytes) -> (dv8: { l: I64 | l + 8 <= bytes/len-i64 dv }) -> I64
+  -> (idx: Bytes) -> (idx4: { l: I64 | l + 4 <= bytes/len-i64 idx }) -> I64 -> Nat -> Bool
+gather-le64 out out8 o dv dv8 dn idx idx4 q k =
   if k == 0 then True
     else
-      let idx-last4 = last4 idx in
-      let i = if 0 <= q && q <= idx-last4 then u32-to-i64 (bytes/load-le32-at idx q) else dn in
+      let i = if 0 <= q && q <= idx4 then u32-to-i64 (bytes/load-le32-at idx q) else dn in
       let at = entry-pos i 8 in
-      let dv-last8 = last8 dv in
-      let out-last8 = last8 out in
-      if dn <= i || at < 0 || dv-last8 < at || o < 0 || out-last8 < o then False
+      if dn <= i || at < 0 || dv8 < at || o < 0 || out8 < o then False
         else
           let _ = bytes/store-le64-at out o (bytes/load-le64-at dv at) in
-          gather-le64 out (wrapping-add-i64 o 8) dv dn idx (wrapping-add-i64 q 4) (k - 1)
+          gather-le64 out out8 (wrapping-add-i64 o 8) dv dv8 dn idx idx4 (wrapping-add-i64 q 4) (k - 1)
 
 gather-any: Bytes -> I64 -> I64 -> Bytes -> I64 -> Bytes -> I64 -> Nat -> Bool
 gather-any out at w dv dn idx j k =
@@ -532,7 +554,10 @@ gather-any out at w dv dn idx j k =
 -- | Byte-array dictionary entries, in two passes as `plain-strings`.
 gather-strings: Acc -> Acc -> I64 -> Bytes -> I64 -> I64 -> Nat -> Result String Acc
 gather-strings acc0 d dn idx j count k =
-  let total = gather-total d.aoffs dn idx 0 0 k in
+  let doffs = d.aoffs in
+  let doffs4 = last4 doffs in
+  let idx4 = last4 idx in
+  let total = gather-total doffs doffs4 dn idx idx4 0 0 k in
   if total < 0 then Err "dictionary index out of range"
     else if not (data-fits acc0 total) then Err (past-limit "byte-array data" (data-limit acc0))
     else
@@ -540,39 +565,45 @@ gather-strings acc0 d dn idx j count k =
       let used = nd acc in
       let buf = grow acc.adata used (wrapping-add-i64 used total) (data-limit acc) in
       let o = wrapping-mul-i64 4 (wrapping-add-i64 (nvals acc) 1) in
-      let fin = gather-copy buf used d.aoffs d.adata idx acc.aoffs o 0 k in
+      let ddata = d.adata in
+      let offs = acc.aoffs in
+      let offs4 = last4 offs in
+      let buf8 = last8 buf in
+      let buf16 = last16 buf in
+      let ddata8 = last8 ddata in
+      let ddata16 = last16 ddata in
+      let fin = gather-copy buf buf8 buf16 used doffs doffs4 ddata ddata8 ddata16 idx idx4 offs offs4 o 0 k in
       let _ = set-le64 acc.st 16 fin in
       advance (with-data acc buf) count
 
-gather-total: Bytes -> I64 -> Bytes -> I64 -> I64 -> Nat -> I64
-gather-total doffs dn idx q acc k =
+gather-total: (doffs: Bytes) -> (doffs4: { l: I64 | l + 4 <= bytes/len-i64 doffs }) -> I64
+  -> (idx: Bytes) -> (idx4: { l: I64 | l + 4 <= bytes/len-i64 idx }) -> I64 -> I64 -> Nat -> I64
+gather-total doffs doffs4 dn idx idx4 q acc k =
   if k == 0 then acc
     else
-      let i = le32-at idx q in
+      let i = word-in idx idx4 q in
       if dn <= i then -1
         else
-          let len = wrapping-sub-i64 (le32-at doffs (wrapping-mul-i64 4 (wrapping-add-i64 i 1))) (le32-at doffs (wrapping-mul-i64 4 i)) in
-          gather-total doffs dn idx (wrapping-add-i64 q 4) (wrapping-add-i64 acc len) (k - 1)
+          let len = wrapping-sub-i64 (word-in doffs doffs4 (wrapping-mul-i64 4 (wrapping-add-i64 i 1))) (word-in doffs doffs4 (wrapping-mul-i64 4 i)) in
+          gather-total doffs doffs4 dn idx idx4 (wrapping-add-i64 q 4) (wrapping-add-i64 acc len) (k - 1)
 
-gather-copy: Bytes -> I64 -> Bytes -> Bytes -> Bytes -> Bytes -> I64 -> I64 -> Nat -> I64
-gather-copy buf pos doffs ddata idx offs o q k =
+gather-copy: (buf: Bytes) -> (buf8: { l: I64 | l + 8 <= bytes/len-i64 buf }) -> (buf16: { l: I64 | l + 16 <= bytes/len-i64 buf }) -> I64
+  -> (doffs: Bytes) -> (doffs4: { l: I64 | l + 4 <= bytes/len-i64 doffs }) -> (ddata: Bytes) -> (ddata8: { l: I64 | l + 8 <= bytes/len-i64 ddata }) -> (ddata16: { l: I64 | l + 16 <= bytes/len-i64 ddata })
+  -> (idx: Bytes) -> (idx4: { l: I64 | l + 4 <= bytes/len-i64 idx }) -> (offs: Bytes) -> (offs4: { l: I64 | l + 4 <= bytes/len-i64 offs }) -> I64 -> I64 -> Nat -> I64
+gather-copy buf buf8 buf16 pos doffs doffs4 ddata ddata8 ddata16 idx idx4 offs offs4 o q k =
   if k == 0 then pos
     else
-      let i = le32-at idx q in
-      let st = le32-at doffs (wrapping-mul-i64 4 i) in
-      let len = wrapping-sub-i64 (le32-at doffs (wrapping-mul-i64 4 (wrapping-add-i64 i 1))) st in
+      let i = word-in idx idx4 q in
+      let st = word-in doffs doffs4 (wrapping-mul-i64 4 i) in
+      let len = wrapping-sub-i64 (word-in doffs doffs4 (wrapping-mul-i64 4 (wrapping-add-i64 i 1))) st in
       let next = wrapping-add-i64 pos len in
       -- inline store, friction 43: back to the helper once patched
-      let buf-last16 = last16 buf in
-      let ddata-last16 = last16 ddata in
-      let _ = if 0 <= len && len <= 16 && 0 <= pos && pos <= buf-last16 && 0 <= st && st <= ddata-last16 then
+      let _ = if 0 <= len && len <= 16 && 0 <= pos && pos <= buf16 && 0 <= st && st <= ddata16 then
                 let lo = bytes/load-le64-at ddata st in
                 let _ = bytes/store-le64-at buf pos lo in
                 let d8 = wrapping-add-i64 pos 8 in
                 let s8 = wrapping-add-i64 st 8 in
-                let buf-last8 = last8 buf in
-                let ddata-last8 = last8 ddata in
-                if 8 < len && 0 <= d8 && 0 <= s8 && d8 <= buf-last8 && s8 <= ddata-last8 then
+                if 8 < len && 0 <= d8 && 0 <= s8 && d8 <= buf8 && s8 <= ddata8 then
                     let hi = bytes/load-le64-at ddata s8 in
                     bytes/store-le64-at buf d8 hi
                   else ()
@@ -582,9 +613,8 @@ gather-copy buf pos doffs ddata idx offs o q k =
       -- inline store, friction 43: back to the helper once patched
       let put-i = o in
       let put-v = next in
-      let offs-last4 = last4 offs in
-      let _ = if 0 <= put-i && put-i <= offs-last4 then bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
-      gather-copy buf next doffs ddata idx offs (wrapping-add-i64 o 4) (wrapping-add-i64 q 4) (k - 1)
+      let _ = if 0 <= put-i && put-i <= offs4 then bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
+      gather-copy buf buf8 buf16 next doffs doffs4 ddata ddata8 ddata16 idx idx4 offs offs4 (wrapping-add-i64 o 4) (wrapping-add-i64 q 4) (k - 1)
 
 -- | DELTA_LENGTH_BYTE_ARRAY: the lengths, DELTA_BINARY_PACKED, then the bytes.
 delta-length: Acc -> Bytes -> I64 -> I64 -> I64 -> Result String Acc

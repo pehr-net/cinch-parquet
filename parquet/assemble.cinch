@@ -67,6 +67,12 @@ kids-leaves d ns acc = case ns of
 level-at: Bytes -> I64 -> I64
 level-at b i = if 0 <= i && i < data-bytes/len-i64 b then u8-to-i64 (data-bytes/get-u8-at b i) else 0
 
+-- | The 32-bit word at `i` of `b`, whose limit is `lim`; 0 outside the bytes. The loops below
+-- take their buffers' limits as arguments, found once, as parquet/column's do.
+#[inline(always)]
+word-in: (b: Bytes) -> (lim: { l: I64 | l + 4 <= data-bytes/len-i64 b }) -> I64 -> I64
+word-in b lim i = if 0 <= i && i <= lim then u32-to-i64 (data-bytes/load-le32-at b i) else 0
+
 def-at: Leaf -> I64 -> I64
 def-at l i = if eq-i64 l.maxdef 0 then 0 else level-at l.defs i
 
@@ -150,23 +156,23 @@ valid-bits defs reps md mr e r nd bits i s valid k =
 list-offsets: Leaf -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes
 list-offsets l e r e2 r2 n =
   let offs = data-bytes/new (nat-of (wrapping-mul-i64 4 (wrapping-add-i64 n 1))) in
-  let total = offsets-go l.defs l.reps l.maxrep e r e2 r2 offs 0 0 0 (nat-of l.lcount) in
+  let offs4 = last4 offs in
+  let total = offsets-go l.defs l.reps l.maxrep e r e2 r2 offs offs4 0 0 0 (nat-of l.lcount) in
   -- inline store, friction 43: back to the helper once patched
   let put-i = (wrapping-mul-i64 4 n) in
   let put-v = total in
-  let offs-last4 = last4 offs in
-  let _ = if 0 <= put-i && put-i <= offs-last4 then data-bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
+  let _ = if 0 <= put-i && put-i <= offs4 then data-bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
   offs
 
-offsets-go: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> I64
-offsets-go defs reps mr e r e2 r2 offs i o elems k =
+offsets-go: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> (offs: Bytes) -> (offs4: { l: I64 | l + 4 <= data-bytes/len-i64 offs }) -> I64 -> I64 -> I64 -> Nat -> I64
+offsets-go defs reps mr e r e2 r2 offs offs4 i o elems k =
   if k == 0 then elems
     else
       let starts = lv-slot defs reps mr e r i in
-      let _ = if starts then set-le32 offs o elems else () in
+      let _ = if starts && 0 <= o && o <= offs4 then data-bytes/store-le32-at offs o (wrapping-i64-to-u32 elems) else () in
       let o2 = if starts then wrapping-add-i64 o 4 else o in
       let elems2 = if lv-slot defs reps mr e2 r2 i then wrapping-add-i64 elems 1 else elems in
-      offsets-go defs reps mr e r e2 r2 offs (wrapping-add-i64 i 1) o2 elems2 (k - 1)
+      offsets-go defs reps mr e r e2 r2 offs offs4 (wrapping-add-i64 i 1) o2 elems2 (k - 1)
 
 -- Arrays ---------------------------------------------------------------------
 
@@ -327,21 +333,24 @@ is-null-type t = case t of
 string-offsets: Leaf -> I64 -> I64 -> I64 -> Bytes
 string-offsets l e r count =
   let offs = data-bytes/new (nat-of (wrapping-mul-i64 4 (wrapping-add-i64 count 1))) in
-  let _ = offsets-of l.defs l.reps l.maxdef l.maxrep e r l.offs offs 0 4 0 (nat-of l.lcount) in
+  let loffs = l.offs in
+  let loffs4 = last4 loffs in
+  let offs4 = last4 offs in
+  let _ = offsets-of l.defs l.reps l.maxdef l.maxrep e r loffs loffs4 offs offs4 0 4 0 (nat-of l.lcount) in
   offs
 
-offsets-of: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> Bytes -> Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
-offsets-of defs reps md mr e r loffs offs i o v k =
+offsets-of: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64
+  -> (loffs: Bytes) -> (loffs4: { l: I64 | l + 4 <= data-bytes/len-i64 loffs }) -> (offs: Bytes) -> (offs4: { l: I64 | l + 4 <= data-bytes/len-i64 offs }) -> I64 -> I64 -> I64 -> Nat -> Unit
+offsets-of defs reps md mr e r loffs loffs4 offs offs4 i o v k =
   if k == 0 then ()
     else if lv-slot defs reps mr e r i then
       let v2 = if eq-i64 (lv-def defs md i) md then wrapping-add-i64 v 4 else v in
       -- inline store, friction 43: back to the helper once patched
       let put-i = o in
-      let put-v = (le32-at loffs v2) in
-      let offs-last4 = last4 offs in
-      let _ = if 0 <= put-i && put-i <= offs-last4 then data-bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
-      offsets-of defs reps md mr e r loffs offs (wrapping-add-i64 i 1) (wrapping-add-i64 o 4) v2 (k - 1)
-    else offsets-of defs reps md mr e r loffs offs (wrapping-add-i64 i 1) o v (k - 1)
+      let put-v = (word-in loffs loffs4 v2) in
+      let _ = if 0 <= put-i && put-i <= offs4 then data-bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
+      offsets-of defs reps md mr e r loffs loffs4 offs offs4 (wrapping-add-i64 i 1) (wrapping-add-i64 o 4) v2 (k - 1)
+    else offsets-of defs reps md mr e r loffs loffs4 offs offs4 (wrapping-add-i64 i 1) o v (k - 1)
 
 -- | Each present value into its slot of `out`, converted. Plain words of 4 and 8 bytes move
 -- in their own loops; every other conversion goes value by value through `put`.
