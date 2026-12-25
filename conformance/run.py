@@ -25,6 +25,7 @@ COUNTED files, every one, pass.
 Each reading is a process of its own (`python3 -I conformance/run.py --read ...` for a reference's),
 limited to BYTES of memory (`limits`), and goes to a file; the files are compared on disk. So what one file takes
 is given back before the next, and the run needs as much as its largest file."""
+import decimal
 import filecmp
 import json
 import os
@@ -67,10 +68,10 @@ def values(arr):
     if pa.types.is_floating(t):
         return [None if v is None else fbits(v) for v in arr.to_pylist()]
     if pa.types.is_decimal(t):
-        width = t.bit_width // 8
+        width, exact = t.bit_width // 8, decimal.Context(prec=t.precision)
         out = []
         for v in arr.to_pylist():
-            out.append(None if v is None else 'd' + int(v.scaleb(t.scale)).to_bytes(width, 'little', signed=True).hex())
+            out.append(None if v is None else 'd' + int(v.scaleb(t.scale, exact)).to_bytes(width, 'little', signed=True).hex())
         return out
     if pa.types.is_date32(t) or pa.types.is_time32(t):
         return [v if ok else None for v, ok in zip(arr.view(pa.int32()).to_pylist(), valid)]
