@@ -1,0 +1,40 @@
+-- | Reads the Parquet file IN and writes its table to OUT as an Arrow IPC file: the bytes
+-- cinch-parquet.cinch's `to-arrow-ipc` gives. `conformance/route_cases.py --judge` reads OUT
+-- with pyarrow and records its hash as the route case's answer.
+--
+--   pqipc IN OUT
+--
+-- Exit status: 0 written; 2 IN could not be read; 4 OUT could not be written; 64 a bad command
+-- line.
+
+import arrow/ipc (ipc-write)
+import data/path as path
+import effect/file as file
+import effect/process as process
+import parquet/load (slurp)
+import parquet/read (read-parquet)
+
+put-file: String -> Bytes -> [IO] Int
+put-file name b = do
+  made <- file/create (path/from-string name)
+  case made of
+    Err _ -> 4
+    Ok f -> do
+      wrote <- file/write f b
+      closed <- file/close f
+      case wrote of
+        Err _ -> 4
+        Ok _ -> 0
+
+main: [IO] Int
+main = do
+  words <- process/args
+  case words of
+    Ok (Cons src (Cons dst Nil)) -> do
+      got <- slurp src
+      case got of
+        None -> 2
+        Some whole -> case read-parquet whole of
+          Err _ -> 2
+          Ok table -> put-file dst (ipc-write table)
+    _ -> 64
