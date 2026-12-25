@@ -61,6 +61,18 @@
    "sandbox": "build",
    "script": "steps/stage3.sh"
   },
+  "crafted": {
+   "help": "the crafted files (conformance/malformed.py) and the test suite, without parquet-testing's corpus; the report into scratch/crafted/; argument: the optimisation level (2)",
+   "sandbox": "build",
+   "script": "steps/crafted.sh",
+   "bring_back": [
+    {
+     "from": "report.tar.gz",
+     "to": "scratch/crafted",
+     "as": "tar"
+    }
+   ]
+  },
   "conformance": {
    "help": "the reader and the writer on every parquet-testing file, against pyarrow; the report into scratch/conformance/; argument: the optimisation level (2)",
    "sandbox": "build",
