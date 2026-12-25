@@ -17,18 +17,19 @@ Writes REPORT_DIR/malformed-files.txt (a line per case) and prints it; exit stat
 fails."""
 import concurrent.futures
 import importlib.util
+import os
 import pathlib
+import re
 import resource
 import subprocess
 import sys
 
 SECONDS, BYTES, AT_ONCE = 8, 3 << 30, 2
-# pqread reads a case under the least of TIGHT its program starts in, and PER_BYTE more for each
-# byte of the file: memory may follow what a file holds, and a buffer made for a claimed count,
-# two gigabytes in the cases below, stops it.
-PER_BYTE = 256
-TIGHT = [step * (256 << 20) for step in range(1, 13)]
+# The most live heap pqread may reach on a file, by the runtime's own count (CINCH_ALLOC_STATS),
+# which has every buffer in it, touched or not: FLAT, and PER_BYTE for each byte of the file.
+FLAT, PER_BYTE = 256 << 10, 128
 MANY = 250_000_000   # a claim of values: at eight bytes each, just under the reader's limit
+SOME = 25_000_000    # and one of 200 MB, which a machine would grant without a word
 M64 = (1 << 64) - 1
 INT32, INT64, DOUBLE, BYTES_, FIXED = 1, 2, 5, 6, 7
 SNAPPY = 1
@@ -268,6 +269,12 @@ CASES = [
      claimed_size(8), claimed_size(2147483000)),
     ('claimed-deltas', f'{MANY} values stated by a run of one block', 'DELTA_BINARY_PACKED values do not decode',
      delta(BLOCK + varint(5) + zigzag(0) + zigzag(1) + bytes(4), 5), delta(BLOCK + varint(MANY) + zigzag(0) + zigzag(1) + bytes(4), MANY)),
+    ('claimed-values-200mb', f'{SOME} values stated, eight held', 'dictionary indices do not decode', claimed_values(8), claimed_values(SOME)),
+    ('claimed-levels-200mb', f'{SOME} levels stated, eight held', 'levels do not decode', claimed_levels(8), claimed_levels(SOME)),
+    ('claimed-page-size-200mb', 'a page of 10 bytes stated to decompress to 200000000', 'data page does not decompress',
+     claimed_size(8), claimed_size(200_000_000)),
+    ('claimed-deltas-200mb', f'{SOME} values stated by a run of one block', 'DELTA_BINARY_PACKED values do not decode',
+     delta(BLOCK + varint(5) + zigzag(0) + zigzag(1) + bytes(4), 5), delta(BLOCK + varint(SOME) + zigzag(0) + zigzag(1) + bytes(4), SOME)),
     ('wide-nulls', '4096 nulls of 2^20 bytes each, 4 GiB of Arrow values', 'column chunk passes the limit',
      wide_nulls(4, 4), wide_nulls(1 << 20, 4096)),
     ('schema-depth', 'groups nested 100000 deep', 'schema is not a tree', nested_schema(2), nested_schema(100_000)),
@@ -277,18 +284,28 @@ CASES = [
 OURS_ONLY = {'byte-array-offsets', 'wide-nulls'}
 
 
-def run(argv, room=BYTES):
-    """(exit status, first 200 characters of what it said, all of its output)."""
+def run(argv):
+    """(exit status, first 200 characters of what it said, all of its output, the peak of its live
+    heap in bytes where it is a Cinch program)."""
     try:
-        r = subprocess.run(argv, capture_output=True, timeout=SECONDS, check=False,
-                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (room, room)))
+        r = subprocess.run(argv, capture_output=True, timeout=SECONDS, check=False, env={**os.environ, 'CINCH_ALLOC_STATS': '1'},
+                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (BYTES, BYTES)))
     except subprocess.TimeoutExpired:
-        return None, f'still running after {SECONDS} s', ''
-    out = r.stdout.decode('utf-8', 'replace')
-    said = (out or r.stderr.decode('utf-8', 'replace')).strip()
+        return None, f'still running after {SECONDS} s', '', None
+    out, err = r.stdout.decode('utf-8', 'replace'), r.stderr.decode('utf-8', 'replace')
+    stats = re.search(r'^cinch-alloc: .*\bpeak=(\d+).*\n?', err, re.MULTILINE)
+    said = (out or (err.replace(stats[0], '') if stats else err)).strip()
     if r.returncode < 0:
         said = f'stopped by signal {-r.returncode}'
-    return r.returncode, ' '.join(said.split())[:200], out
+    return r.returncode, ' '.join(said.split())[:200], out, int(stats[1]) if stats else None
+
+
+def heap(ran, file):
+    """The peak of a run of pqread over `file`'s bytes, as a line, and whether it is over the bound."""
+    most = FLAT + PER_BYTE * len(file)
+    over = ran[3] is None or ran[3] > most
+    peak = 'not counted' if ran[3] is None else f'{ran[3]:,} bytes'
+    return f'peak heap {peak}{" OVER" if over else ""} (at most {most:,}, file {len(file):,})', over
 
 
 def runner():
@@ -318,13 +335,6 @@ def main():
     observe = '--observe' in sys.argv
     where = report / 'malformed'
     where.mkdir(parents=True, exist_ok=True)
-    first = where / 'first.parquet'
-    first.write_bytes(CASES[0][3])
-    tight = next((room for room in TIGHT if run([pqread, str(first)], room)[0] == 0), TIGHT[-1])
-    first.unlink()
-    if tight == TIGHT[-1]:
-        sys.exit('pqread starts in none of the smaller limits, so no crafted file is held to one')
-
     def one(case):
         """The lines of one case, and whether it failed."""
         name, changed, reason, good, crafted = case
@@ -333,21 +343,26 @@ def main():
         ok_file.write_bytes(good)
         bad_file.write_bytes(crafted)
         ref = lambda who, f: run([sys.executable, '-I', __file__, '--read', who, str(f), pq2ipc])  # noqa: E731
-        code, said, text = run([pqread, str(bad_file)], tight + PER_BYTE * len(crafted))
+        ran = run([pqread, str(bad_file)])
+        code, said, text, _ = ran
+        used, over = heap(ran, crafted)
         if observe:
-            rows.append(f'{name}: {changed}\n  pqread {"read it: " if code == 0 else ""}{said}')
+            rows.append(f'{name}: {changed}\n  pqread {"read it: " if code == 0 else ""}{said}\n  {used}')
         else:
-            twin = run([pqread, str(ok_file)], tight + PER_BYTE * len(good))
+            twin = run([pqread, str(ok_file)])
+            twin_used, twin_over = heap(twin, good)
+            if over or twin_over:
+                faults.append('more heap than the file justifies')
             twin_ref = ref('pyarrow', ok_file)
             if twin[0] != 0 or twin[2] != twin_ref[2]:
                 faults.append(f'well-formed file: ours {twin[1]!r}, pyarrow {twin_ref[1]!r}')
             if code != 2 or reason not in text:
                 faults.append(f'not refused for {reason!r}')
-            rows.append(f'{"FAILED" if faults else "refused"} {name}: {changed}\n  ours: {said}'
+            rows.append(f'{"FAILED" if faults else "refused"} {name}: {changed}\n  ours: {said}\n  {used}\n  well-formed: {twin_used}'
                         + ''.join(f'\n  {f}' for f in faults))
             if name not in OURS_ONLY:
                 for who in ('pyarrow', 'parquet-rs'):
-                    c, s, _ = ref(who, bad_file)
+                    c, s, _, _ = ref(who, bad_file)
                     rows.append(f'  {who} {"read it: " if c == 0 else "refused: "}{s}')
         for f in (ok_file, bad_file):
             if f.stat().st_size > 1 << 16:
@@ -357,7 +372,6 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         done = list(pool.map(one, CASES))
     rows, bad = [line for lines, _ in done for line in lines], sum(failed for _, failed in done)
-    rows.append(f'pqread ran in {tight >> 20} MiB and {PER_BYTE} bytes for each byte of the file')
     if not observe:
         rows.append(f'{len(CASES) - bad} of {len(CASES)} malformed files refused with their reason, their well-formed twins read as pyarrow reads them')
     text = '\n'.join(rows) + '\n'
