@@ -36,7 +36,7 @@ writers beyond those named, fuzzing, and memory for all of a file's buffers toge
 | Benchmarks against the `parquet` crate and pyarrow | Written | "Speed" |
 
 **Conformance: all 84 parquet-testing files that a reference reads give the same schema and the
-same values here** (`run.py conformance`; 102 files at parquet-testing `dd09f358`; cinch-arrow `55ed7d4`),
+same values here** (`run.py conformance`; 102 files at parquet-testing `dd09f358`; cinch-arrow `3ed785c`),
 and all 212 files and codecs written read back the same in pyarrow. The counts, crafted files
 included, are in [conformance/result.json](conformance/result.json).
 `conformance/run.py` reads each file with `pqread` and with a reference, and compares their
@@ -91,6 +91,11 @@ that fails a check is refused with an error naming the column, never read as oth
   file. This is a list of cases, not fuzzing.
 - **Files of many items are read and written on a 2 MiB stack**, a Rust thread's: 100,000 columns,
   struct fields, row groups or key-value entries, among the 17. The writer takes the flat ones.
+- **26 crafted files hold one type each, at its largest and smallest values**, for the types no
+  parquet-testing file has: unsigned integers of 8 to 32 bits, DATE, TIME, timestamps in every unit,
+  and decimals past 38 digits. pyarrow and the Rust crate both judge them, and 16 are written back.
+  ENUM is judged by the specification: here it reads as a string, as the specification advises a
+  reader that has no enum type, where pyarrow and the crate give binary.
 - **Every buffer has a limit.** With `read-parquet` a column chunk's buffers may each have
   2,147,483,647 bytes, or 64 times the bytes the chunk stores where that is more, so a chunk that
   stores its values is read whatever its size. Refused is one past both, such as 300 million equal
@@ -124,7 +129,7 @@ exact wording, with what is left out, is in `port.json` under `proofs`; what the
 | `kernel/no-overflow` | Partly proved | No count or width overflows on its way to a size or position in the run-length, bit-packed and delta decoders; that each decoder asks first is tested |
 | `kernel/bounded-output` | Partly proved | A buffer made by the reader's own allocator is within the limit; that every buffer is made there is not proved |
 | `kernel/matches-reference` | Partly proved | One value's arithmetic is the format's in each encoding, ALP's integer step included; the loops around it are tested by conformance |
-| `effects/pure-core`, `effects/capability-only`, `effects/foreign-listed` | Checked from the source | The reader and writer do no I/O and reach no C symbol, apart from the prims of cinch-arrow's `arrow/buf` and one import, which the claims name and trust |
+| `effects/pure-core`, `effects/capability-only`, `effects/foreign-listed` | Checked from the source | The reader and writer do no I/O and reach no C symbol, apart from the prims of cinch-arrow's `arrow/view` and `arrow/buf` and one import, which the claims name and trust |
 
 ## Speed
 
@@ -196,8 +201,8 @@ table shape: what it tells is where the time goes, not how other files will fare
 ## Working here
 
 - **Cinch never runs on the workstation**, nor anything fetched for it. `port.json` names the
-  files that go to the machine set aside for Cinch (with cinch-arrow's `arrow/array.cinch` and
-  `arrow/buf.cinch`, from the sibling checkout, into the tree's `arrow/`) and the steps run
+  files that go to the machine set aside for Cinch (with cinch-arrow's array
+  modules, from the sibling checkout, into the tree's `arrow/`) and the steps run
   there, each a script of this repository's in `steps/`, run in the shipped tree inside a
   sandbox (build: no network; fetch: no private network, and it runs nothing it downloads). A
   porting driver, `run.py`, ships the tree and runs a step through the runner its user
