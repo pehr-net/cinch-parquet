@@ -16,8 +16,8 @@ projects, or the Cinch project. Where this reader and the format disagree, the b
 
 ## What works
 
-The conformance and proof results below are of one commit, `6e5780b`, on Cinch `dd48b4847` with no
-patches (cincha, 2026-12-25). The speed figures are older, and say of what. Not checked: files from
+The conformance and proof results below are of one commit, `3d61fee`, on Cinch `dd48b4847` with no
+patches (2026-12-25). The speed figures are older, and say of what. Not checked: files from
 writers beyond those named, fuzzing, and memory for all of a file's buffers together.
 
 | Part | State | How it is checked |
@@ -101,7 +101,9 @@ that fails a check is refused with an error naming the column, never read as oth
   bytes, may each take the default 2 GiB. The 64 times counts only while the sizes the footer gives
   its chunks add up to no more than the bytes before the footer, so what it adds stays within 64
   times the file for each kind of buffer. Eight files, not among the 42 and the 17, are read or
-  refused at these edges. To bound a whole read, bound the process.
+  refused at these edges. Past them, once by hand: a file of 75 MB whose chunk stores 600 million
+  values is read, through a buffer of 2.4 GB, and 14 KB that claim the same as runs are refused in
+  20 KB of heap. To bound a whole read, bound the process.
 - **Groups nest at most 64 deep.**
 
 What pyarrow and the Rust crate do with the same files is in the conformance report and is not
