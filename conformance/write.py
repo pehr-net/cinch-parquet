@@ -10,9 +10,11 @@ For each file and codec, the outcome is one of:
   pass         pyarrow reads the written file as it reads the original: schema and values;
   differs      it reads something else: the first differing line is reported;
   failed       pqwrite failed, or pyarrow cannot read what it wrote;
+  metadata     its footer states something the specification rules out (`footer_faults`);
   not written  the writer refuses a column type it does not write yet (reported).
 Files pyarrow does not read, and the two empty_data_pages files (whose original pyarrow reads
-wrongly), are left out. Writes REPORT_DIR/write-summary.txt and prints it."""
+wrongly), are left out. Writes REPORT_DIR/write-summary.txt and prints it; exit status 1 when a
+file written is anything but a pass."""
 import pathlib
 import subprocess
 import sys
@@ -21,6 +23,76 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))  # -I leaves th
 from run import DOCUMENTED, first_difference, reference  # noqa: E402
 
 CODECS = {0: 'none', 1: 'snappy', 2: 'gzip', 7: 'lz4_raw'}
+
+
+def varint(b, p):
+    n = shift = 0
+    while True:
+        n |= (b[p] & 127) << shift
+        p, shift = p + 1, shift + 7
+        if b[p - 1] < 128:
+            return n, p
+
+
+def value(b, p, kind):
+    """A value of Thrift's compact protocol at `p`, and where it ends: a struct as a dict by field id."""
+    if kind in (1, 2):
+        return kind == 1, p
+    if kind == 3:
+        return b[p], p + 1
+    if kind in (4, 5, 6):
+        n, p = varint(b, p)
+        return (n >> 1) ^ -(n & 1), p
+    if kind == 8:
+        n, p = varint(b, p)
+        return b[p:p + n], p + n
+    if kind == 9:
+        head, p = b[p], p + 1
+        n = head >> 4
+        if n == 15:
+            n, p = varint(b, p)
+        items = []
+        for _ in range(n):
+            item, p = value(b, p, head & 15)
+            items.append(item)
+        return items, p
+    if kind != 12:
+        raise ValueError(f'Thrift type {kind}, which the writer does not write')
+    fields, last = {}, 0
+    while b[p]:
+        head, p = b[p], p + 1
+        if head >> 4:
+            last += head >> 4
+        else:
+            last, p = value(b, p, 4)
+        fields[last], p = value(b, p, head & 15)
+    return fields, p + 1
+
+
+def converted(logical):
+    """The number of the ConvertedType that LogicalTypes.md sets beside a LogicalType the writer
+    writes, None for none."""
+    (kind, args), = logical.items()
+    if kind == 10:
+        return {8: 15, 16: 16, 32: 17, 64: 18}[args[1]] - (0 if args[2] else 4)
+    if kind == 8:
+        return {1: 9, 2: 10, 3: None}[next(iter(args[2]))]
+    return {1: 0, 6: 6}[kind]
+
+
+def footer_faults(path):
+    """What a written file's footer states against parquet.thrift and LogicalTypes.md. Read from its
+    bytes: pyarrow works a converted type out from the logical type and shows that one."""
+    b = path.read_bytes()
+    meta, _ = value(b, len(b) - 8 - int.from_bytes(b[-8:-4], 'little'), 12)
+    faults = [f'{e[4].decode()}: converted type {e.get(6)}, not {converted(e[10])}'
+              for e in meta[2] if 10 in e and e.get(6) != converted(e[10])]
+    for i, group in enumerate(meta[4]):
+        if group[2] != sum(c[3][6] for c in group[1]):
+            faults.append(f'row group {i}: total_byte_size is not its columns\' uncompressed size')
+        if any(c[2] != 0 for c in group[1]):
+            faults.append(f'row group {i}: a file_offset other than 0')
+    return faults
 
 
 def main():
@@ -52,6 +124,9 @@ def main():
                     again = reference(out)
                     outcome = 'pass' if again == theirs else 'differs'
                     detail = '' if again == theirs else first_difference(again, theirs)
+                    faults = footer_faults(out) if outcome == 'pass' else []
+                    if faults:
+                        outcome, detail = 'metadata', faults[0]
                 except Exception as e:  # noqa: BLE001 -- pyarrow refusing our file is the failure reported
                     outcome, detail = 'failed', f'pyarrow: {type(e).__name__}: {str(e)[:120]}'
             counts[outcome] = counts.get(outcome, 0) + 1
@@ -63,7 +138,7 @@ def main():
     text = '\n'.join(rows) + '\n'
     (report / 'write-summary.txt').write_text(text)
     print(text, end='')
-    return 0
+    return 0 if written and counts.get('pass', 0) == written else 1
 
 
 if __name__ == '__main__':

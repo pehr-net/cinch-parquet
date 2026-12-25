@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Files a crafted count, width or varint once got past the reader: each must be refused, with
-its reason. Runs on the VM, in the build sandbox, from `run.py conformance`
+"""Files with one crafted field, a count, a width, an annotation or a level: each must be refused,
+with its reason, or read as the specification says to. Runs on the VM, in the build sandbox, from `run.py conformance`
 (steps/conformance.sh).
 
     python3 -I conformance/malformed.py PQREAD REPORT_DIR PQ2IPC [--observe]
@@ -8,7 +8,9 @@ its reason. Runs on the VM, in the build sandbox, from `run.py conformance`
 Each case is two files this script writes byte by byte: a well-formed one, which pqread must
 read as pyarrow does, and the same file with one field changed, which pqread must refuse with
 the case's reason. The first shows that the refusal is of the changed field. What pyarrow and
-the Rust `parquet` crate do with the changed file is reported beside it, and never judged. With
+the Rust `parquet` crate do with the changed file is reported beside it, and never judged. The
+files of PASSED_OVER carry an annotation a reader should pass over, and must read as their
+well-formed twins do; those of AS_PYARROW must read as pyarrow reads them. With
 --observe nothing is judged: the report says what a pqread does with each file.
 
 Every program reads under a limit of time and memory, since a changed count can ask for either,
@@ -32,9 +34,11 @@ MANY = 250_000_000   # a claim of values: at eight bytes each, just under the re
 SOME = 25_000_000    # and one of 200 MB, which a machine would grant without a word
 M64 = (1 << 64) - 1
 INT32, INT64, DOUBLE, BYTES_, FIXED = 1, 2, 5, 6, 7
+LIST, DECIMAL, TIME, TIMESTAMP, INTEGER, UNKNOWN = 3, 5, 7, 8, 10, 11   # LogicalType's fields
 SNAPPY = 1
 PLAIN, DELTA, DELTA_LENGTH, DICTIONARY, SPLIT = 0, 5, 6, 8, 9
-REQUIRED, OPTIONAL = 0, 1
+REQUIRED, OPTIONAL, REPEATED = 0, 1, 2
+BIT_PACKED, RLE = 4, 3   # the encodings of levels
 
 
 def varint(n):
@@ -87,7 +91,7 @@ def thrift(v):
 def page(body, n, enc, **over):
     """A data page v1 of `n` levels; `nvals` states another count."""
     head = {1: I32(0), 2: I32(len(body)), 3: I32(len(body)),
-            5: {1: I32(over.get('nvals', n)), 2: I32(enc), 3: I32(3), 4: I32(3)}}
+            5: {1: I32(over.get('nvals', n)), 2: I32(enc), 3: I32(over.get('def_enc', RLE)), 4: I32(RLE)}}
     if 'usize' in over:
         head[2] = I32(over['usize'])
     return thrift(head) + body
@@ -110,8 +114,10 @@ def column(name, ptype, pages, n, rep=REQUIRED, dict_page=b'', path=None, **elem
         el[2] = I32(element['width'])
     if 'logical' in element:
         el[10] = element['logical']
+    if 'converted' in element:
+        el[6] = I32(element['converted'])
     return {'element': el, 'dict': dict_page, 'pages': pages, 'n': n, 'ptype': ptype, 'path': path or [name],
-            'codec': element.get('codec', 0)}
+            'codec': element.get('codec', 0), 'chunk': element.get('chunk', {}), 'meta': element.get('meta', {})}
 
 
 def parquet(columns, rows, group=None, schema=None):
@@ -123,7 +129,7 @@ def parquet(columns, rows, group=None, schema=None):
                 9: at + len(c['dict'])}
         if c['dict']:
             meta[11] = at
-        chunks.append({2: at, 3: meta})
+        chunks.append({2: at, 3: meta | c['meta'], **c['chunk']})
         out += c['dict'] + c['pages']
     leaves = [c['element'] for c in columns]
     schema = schema or [{4: 'schema', 5: I32(len(leaves))}, *leaves]
@@ -174,9 +180,57 @@ def siblings(second):
                     column('y', INT32, page(ones[1], second, PLAIN), second, path=['g', 'y'])], 3, group='g')
 
 
-def annotated(bits):
-    logical = {10: {1: I8(bits), 2: True}}
-    return parquet([column('x', INT32, page(le([1, 2, 3, 4], 4), 4, PLAIN), 4, logical=logical)], 4)
+def annotated(ptype, **element):
+    """Four values of an INT32 or INT64 column, its element with a logical or converted type."""
+    return parquet([column('x', ptype, page(le([1, 2, 3, 4], 4 * ptype), 4, PLAIN), 4, **element)], 4)
+
+
+def timed(ptype, unit):
+    """A TIME column in TimeUnit's variant `unit`."""
+    return annotated(ptype, logical={TIME: {1: True, 2: {unit: {}}}})
+
+
+def digits(ptype, precision, scale, raw, width=0):
+    """One DECIMAL value, `raw` its stored bytes."""
+    return parquet([column('x', ptype, page(raw, 1, PLAIN), 1, width=width,
+                           logical={DECIMAL: {1: I32(scale), 2: I32(precision)}})], 1)
+
+
+def flags(level_runs, held, **over):
+    """An optional INT32 of eight levels, `held` values after them."""
+    element = {k: over.pop(k) for k in ('logical',) if k in over}
+    return parquet([column('x', INT32, page(levels(level_runs) + le(range(held), 4), 8, PLAIN, **over), 8, rep=OPTIONAL, **element)], 8)
+
+
+def listed(rep_bits, rep=REPEATED):
+    """One row: a LIST group `g` of three INT32s, their repetition levels the bits of `rep_bits`."""
+    body = levels(b'\3' + bytes([rep_bits])) + levels(varint(3 << 1) + b'\1') + le([7, 8, 9], 4)
+    c = column('x', INT32, page(body, 3, PLAIN), 3, rep=rep, path=['g', 'x'])
+    return parquet([c], 1, schema=[{4: 'schema', 5: I32(1)}, {3: I32(REQUIRED), 4: 'g', 5: I32(1), 6: I32(3), 10: {LIST: {}}}, c['element']])
+
+
+def repeated_twice(middle):
+    """One row, whose list `g` holds one group `middle`, whose own repeated field holds 7, 8 and 9."""
+    body = levels(varint(1 << 1) + b'\0' + varint(2 << 1) + b'\2') + levels(varint(3 << 1) + b'\2') + le([7, 8, 9], 4)
+    c = column('x', INT32, page(body, 3, PLAIN), 3, rep=REPEATED, path=['g', middle, 'x'])
+    return parquet([c], 1, schema=[{4: 'schema', 5: I32(1)}, {3: I32(REQUIRED), 4: 'g', 5: I32(1), 6: I32(3), 10: {LIST: {}}},
+                                   {3: I32(REPEATED), 4: middle, 5: I32(1)}, c['element']])
+
+
+def one_int(**element):
+    """One INT32, with changes to its chunk (`chunk`, `meta`) or its schema element (`drop`, `add`)."""
+    drop, add = element.pop('drop', None), element.pop('add', {})
+    c = column('x', INT32, page(le([1], 4), 1, PLAIN), 1, **element)
+    el = {k: v for k, v in c['element'].items() if k != drop} | add
+    return parquet([c], 1, schema=[{4: 'schema', 5: I32(1)}, el])
+
+
+def empty_group(kids):
+    """One INT32 beside a group of `kids` more."""
+    c = column('x', INT32, page(le([1], 4), 1, PLAIN), 1)
+    more = [column(f'y{i}', INT32, page(le([1], 4), 1, PLAIN), 1, path=['g', f'y{i}']) for i in range(kids)]
+    return parquet([c, *more], 1, schema=[{4: 'schema', 5: I32(2)}, c['element'], {3: I32(REQUIRED), 4: 'g', 5: I32(kids)},
+                                          *[m['element'] for m in more]])
 
 
 def lengths(stated):
@@ -259,7 +313,6 @@ CASES = [
      parquet([column('x', INT32, page(le([1, 2, 3], 4), 3, PLAIN), 3)], 3),
      parquet([column('x', INT32, page(le([1, 2, 3], 4), 3, PLAIN), 3)], 5)),
     ('sibling-count', "a struct's second column of 2 values beside 3", 'another number of values', siblings(3), siblings(2)),
-    ('integer-annotation', 'INT32 annotated as 64 bits wide', 'integer type wider than its column', annotated(32), annotated(64)),
     ('delta-length-count', '40 lengths stated for 3 values', 'DELTA_LENGTH_BYTE_ARRAY lengths do not decode', lengths(3), lengths(40)),
     ('byte-array-offsets', '4097 strings of 2^20 bytes, past 32-bit offsets', 'byte-array data passes the limit',
      strings(1), strings(4097)),
@@ -278,7 +331,54 @@ CASES = [
     ('wide-nulls', '4096 nulls of 2^20 bytes each, 4 GiB of Arrow values', 'column chunk passes the limit',
      wide_nulls(4, 4), wide_nulls(1 << 20, 4096)),
     ('schema-depth', 'groups nested 100000 deep', 'schema is not a tree', nested_schema(2), nested_schema(100_000)),
+    # What the specification rules out, which a reader could take for something else.
+    ('run-value-wide', 'a run of definition level 3, in the one byte of a 1-bit level', 'levels do not decode',
+     flags(varint(8 << 1) + b'\1', 8), flags(varint(8 << 1) + b'\3', 8)),
+    ('level-encoding', 'definition levels said to be BIT_PACKED', 'level encoding not supported',
+     flags(varint(8 << 1) + b'\1', 8), flags(varint(8 << 1) + b'\1', 8, def_enc=BIT_PACKED)),
+    ('starts-inside-row', 'a first repetition level of 1', 'column chunk starts inside a row', listed(0b110), listed(0b101)),
+    ('list-not-repeated', 'a LIST group whose child is not repeated', 'list group without a repeated child',
+     listed(0b110), listed(0b110, rep=REQUIRED)),
+    ('delta-miniblocks', '35 miniblocks in a block of 1152', 'DELTA_BINARY_PACKED values do not decode',
+     delta(varint(1152) + varint(36) + varint(5) + zigzag(0) + zigzag(1) + bytes(36), 5),
+     delta(varint(1152) + varint(35) + varint(5) + zigzag(0) + zigzag(1) + bytes(36), 5)),
+    ('decimal-precision', 'ten digits in an INT32', 'decimal precision too large for its physical type',
+     digits(INT32, 9, 2, le([-5], 4)), digits(INT32, 10, 2, le([-5], 4))),
+    ('decimal-precision-fixed', 'five digits in two bytes', 'decimal precision too large for its physical type',
+     digits(FIXED, 4, 2, b'\1\2', 2), digits(FIXED, 5, 2, b'\1\2', 2)),
+    ('decimal-precision-zero', 'a precision of 0', 'decimal precision below 1',
+     digits(INT32, 1, 0, le([5], 4)), digits(INT32, 0, 0, le([5], 4))),
+    ('decimal-scale', 'a scale of 5 in a precision of 4', 'decimal scale outside its precision',
+     digits(INT32, 4, 4, le([5], 4)), digits(INT32, 4, 5, le([5], 4))),
+    ('decimal-value', 'a 17-byte value past 2^127', "decimal value past its Arrow type's width",
+     digits(FIXED, 38, 0, b'\xff' * 16 + b'\xfb', 17), digits(FIXED, 38, 0, b'\1' + bytes(16), 17)),
+    ('null-column-value', 'eight values in a column annotated UNKNOWN', 'a value in a column annotated as always null',
+     flags(varint(8 << 1) + b'\0', 0, logical={UNKNOWN: {}}), flags(varint(8 << 1) + b'\1', 8, logical={UNKNOWN: {}})),
+    ('other-file', 'a column chunk whose file_path names another file', 'column chunk stored in another file',
+     one_int(), one_int(chunk={1: 'other.parquet'})),
+    ('encrypted-column', 'a column chunk with encryption metadata', 'encrypted column', one_int(), one_int(chunk={8: {1: {}}})),
+    ('chunk-type', 'a chunk said to be FLOAT under an INT32 column', "column chunk of another physical type than its schema's",
+     one_int(), one_int(meta={1: I32(4)})),
+    ('physical-type', 'physical type 9', 'physical type not known', one_int(), one_int(meta={1: I32(9)}, add={1: I32(9)})),
+    ('no-repetition', 'a field that states no repetition', 'field without a repetition', one_int(), one_int(drop=3)),
+    ('empty-group', 'a group of no fields', 'group without fields', empty_group(1), empty_group(0)),
     ('schema-length', '300000 elements after the tree', 'schema is not a tree', long_schema(0), long_schema(300_000)),
+]
+# An annotation a reader does not know, or knows on another physical type: LogicalTypes.md,
+# "Unsupported Logical Types", has it ignore the annotation. (name, what it is, plain file, annotated file)
+PASSED_OVER = [
+    ('integer-annotation', 'INT32 annotated as 64 bits wide', annotated(INT32), annotated(INT32, logical={INTEGER: {1: I8(64), 2: True}})),
+    ('integer-width', 'INT32 annotated as 24 bits wide', annotated(INT32), annotated(INT32, logical={INTEGER: {1: I8(24), 2: True}})),
+    ('time-unit', 'TIME in a unit past the three', annotated(INT64), timed(INT64, 9)),
+    ('timestamp-unit', 'TIMESTAMP in a unit past the three', annotated(INT64), annotated(INT64, logical={TIMESTAMP: {1: True, 2: {9: {}}}})),
+    ('time-millis-wide', 'TIME in milliseconds on INT64', annotated(INT64), timed(INT64, 1)),
+    ('time-micros-narrow', 'TIME in microseconds on INT32', annotated(INT32), timed(INT32, 2)),
+    ('unknown-logical', 'a logical type this column cannot have, UUID, beside the converted type DATE', annotated(INT32), annotated(INT32, logical={14: {}}, converted=6)),
+]
+# LogicalTypes.md's third backward-compatibility rule for lists, under the names writers give the group.
+AS_PYARROW = [
+    ('list-of-repeated', 'a LIST whose repeated group `element` holds one repeated field', repeated_twice('element')),
+    ('list-of-array', 'the same, the group named `array`', repeated_twice('array')),
 ]
 # Valid files, refused for this reader's own limit: the references are not asked to hold them.
 OURS_ONLY = {'byte-array-offsets', 'wide-nulls'}
@@ -369,11 +469,31 @@ def main():
                 f.unlink()   # the mebibyte string: this script writes it again
         return rows, bool(faults)
 
+    def same(case):
+        """The lines of a file that must read as `good` does, or as pyarrow reads it where `good` is None."""
+        name, what, good, crafted = case
+        ours, twin = where / f'{name}.parquet', where / f'{name}.good.parquet'
+        ours.write_bytes(crafted)
+        ran = run([pqread, str(ours)])
+        if good is None:
+            wanted = run([sys.executable, '-I', __file__, '--read', 'pyarrow', str(ours), pq2ipc])
+        else:
+            twin.write_bytes(good)
+            wanted = run([pqread, str(twin)])
+        failed = ran[0] != 0 or wanted[0] != 0 or ran[2] != wanted[2]
+        return [f'{"FAILED" if failed else "read"} {name}: {what}\n  ours: {ran[1]}'
+                + (f'\n  wanted: {wanted[1]}' if failed else '')], failed
+
+    alike = [] if observe else PASSED_OVER + [(name, what, None, file) for name, what, file in AS_PYARROW]
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
-        done = list(pool.map(one, CASES))
+        done, read = list(pool.map(one, CASES)), list(pool.map(same, alike))
     rows, bad = [line for lines, _ in done for line in lines], sum(failed for _, failed in done)
     if not observe:
         rows.append(f'{len(CASES) - bad} of {len(CASES)} malformed files refused with their reason, their well-formed twins read as pyarrow reads them')
+        rows += [line for lines, _ in read for line in lines]
+        misread = sum(failed for _, failed in read)
+        rows.append(f'{len(alike) - misread} of {len(alike)} files read as the specification says: {len(PASSED_OVER)} annotations passed over, {len(AS_PYARROW)} lists')
+        bad += misread
     text = '\n'.join(rows) + '\n'
     (report / ('malformed-before.txt' if observe else 'malformed-files.txt')).write_text(text)
     print(text, end='')

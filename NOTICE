@@ -6,9 +6,11 @@ Licensed under the Apache License, Version 2.0; see LICENSE.
 A reader and writer of Apache Parquet files for Cinch. An AI agent wrote it from its general
 knowledge of the format and of how existing readers behave. While it was written, no source of
 another Parquet implementation (Arrow C++, pyarrow, the Rust parquet crate) was opened, and of the
-specification (apache/parquet-format, Apache-2.0) only the ALP encoding's pages were. The order in which
+specification (apache/parquet-format, Apache-2.0) only the ALP encoding's pages were. It was then
+checked against the specification at commit 04d56f291ff963e98bc37ab8100e2fc133ff583c, by reading;
+docs/specification.md lists the pages read, the rules followed, and those that are not. The order in which
 the old LZ4 forms are tried and the limit on nesting follow Arrow C++ as so known. It is
-checked against Apache's parquet-testing files (Apache-2.0), which are fetched at a pinned
+tested against Apache's parquet-testing files (Apache-2.0), which are fetched at a pinned
 commit and never copied into this repository, and against what pyarrow and the parquet crate
 read from them.
 It decodes into cinch-arrow's array types. Not affiliated with or endorsed by the Apache

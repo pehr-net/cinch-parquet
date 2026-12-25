@@ -9,10 +9,15 @@ Cinch Ports, the first of our three Cinch projects (cinch-arrow's README, "Three
 
 **An independent implementation, owned by Pehr Anderson.** No source of another
 Parquet implementation was opened while it was written ([NOTICE](NOTICE) says what it was written
-from), and it is checked against Apache's own test files; it is not affiliated with or endorsed by the Apache Software Foundation, the Parquet or Arrow
+from). It has since been read against the format's specification, rule by rule
+([docs/specification.md](docs/specification.md)), and it is tested against Apache's own test
+files. It is not affiliated with or endorsed by the Apache Software Foundation, the Parquet or Arrow
 projects, or the Cinch project. Where this reader and the format disagree, the bug is ours.
 
 ## What works
+
+The results in this README are of builds before the changes `docs/specification.md` lists as a1 to
+a10. The changed modules have not been built, tested or proved yet.
 
 | Part | State | How it is checked |
 | --- | --- | --- |
@@ -73,8 +78,11 @@ the file and the table in memory), and malformed input beyond the next section's
 A page's counts and widths are claims, checked before anything is made or moved by them. A file
 that fails a check is refused with an error naming the column, never read as other values.
 
-- **26 crafted files are refused, each for its own reason** (`conformance/malformed.py`): a
-  count, width or length changed in a well-formed file, which is read beside it. They claim run
+- **42 crafted files are to be refused, each for its own reason, and 9 read as the specification
+  says** (`conformance/malformed.py`). 17 of the refusals and the 9 readings came with
+  [docs/specification.md](docs/specification.md) and have not been run yet; what follows is of the
+  26 files run before them. In each a count, width or length is changed in a well-formed file, which
+  is read beside it. They claim run
   sizes that overflow, up to 2^61 values, levels above their maximum, columns of unequal length,
   a schema nested 100,000 deep, and buffers of 200 MB and 2 GB from about 100 bytes. The reader's
   peak heap, by the runtime's own count, stays within 256 KiB and 128 bytes for each byte of the
@@ -259,4 +267,5 @@ does with it today.
 | `routes/crates/` | The routes' crates manifest and lockfile: configuration only |
 | `port.json`, `steps/` | What ships to the machine set aside for Cinch, and the steps run there |
 | `upstream.json` | The third-party pins (parquet-format, parquet-testing), each with its licence and the modules it informs; bench records carry them |
+| `docs/specification.md` | The format's rules: followed, read loosely, left out, and what was chosen where it is silent |
 | `scratch/` | A run's leavings, ignored by git |

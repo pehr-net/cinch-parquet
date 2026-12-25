@@ -17,8 +17,8 @@
 -- compressed), index pages skipped. Levels are RLE/bit-packed hybrid. Values:
 -- PLAIN, PLAIN_DICTIONARY and RLE_DICTIONARY, RLE (booleans),
 -- DELTA_BINARY_PACKED (INT32, INT64), DELTA_LENGTH_BYTE_ARRAY and
--- DELTA_BYTE_ARRAY (BYTE_ARRAY), BYTE_STREAM_SPLIT (fixed widths), ALP (FLOAT, DOUBLE). The
--- deprecated BIT_PACKED levels are refused.
+-- DELTA_BYTE_ARRAY (BYTE_ARRAY; the second FIXED_LEN_BYTE_ARRAY too), BYTE_STREAM_SPLIT (fixed
+-- widths), ALP (FLOAT, DOUBLE). The deprecated BIT_PACKED levels are refused.
 --
 -- The chunk's metadata says how much it decodes to, and is believed only so
 -- far: a buffer starts at that size or at a multiple of the chunk's stored
@@ -161,6 +161,7 @@ read-chunk lim file cm ptype tlen maxdef maxrep =
         Err e -> Err e
         Ok a ->
           if ne-i64 (nl a) total then Err (string/concat "column chunk ends after " (string/concat (string/from-i64 (nl a)) (string/concat " of " (string/from-i64 total))))
+            else if 0 < maxrep && ne-i64 (u8-at a.areps 0) 0 then Err "column chunk starts inside a row"
             else Ok (Leaf { lcount = total, maxdef = maxdef, maxrep = maxrep, defs = a.adefs, reps = a.areps,
                             nv = nvals a, width = w, ptype = ptype, vals = a.avals, offs = a.aoffs, data = a.adata, limit = lim })
 
@@ -260,6 +261,8 @@ page-v1 acc0 body h ptype w maxdef maxrep total dict =
   let n = h.nvals in
   let at = nl acc0 in
   if n < 0 || wrapping-sub-i64 total at < n then Err "data page holds more levels than its chunk"
+    -- Older writers label the levels a column does not have BIT_PACKED: only those it has count.
+    else if (0 < maxdef && ne-i64 h.def-enc 3) || (0 < maxrep && ne-i64 h.rep-enc 3) then Err "level encoding not supported"
     else
       let rlen = if 0 < maxrep then le32-at body 0 else 0 in
       let p1 = if 0 < maxrep then wrapping-add-i64 4 rlen else 0 in

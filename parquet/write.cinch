@@ -11,8 +11,8 @@
 --
 -- The columns it writes: booleans, integers of 8 to 64 bits signed and unsigned, floats of
 -- 32 and 64 bits, date32, timestamps in milliseconds, microseconds or nanoseconds, UTF-8
--- strings and binaries with 32-bit offsets, each with the Parquet types and annotations
--- pyarrow writes for it, so pyarrow reads back the Arrow schema it was given. Anything else
+-- strings and binaries with 32-bit offsets, each with its logical type and the converted type
+-- LogicalTypes.md sets beside it, so pyarrow reads back the Arrow schema it was given. Anything else
 -- (nested types, decimals, dictionaries, large and view layouts) is an `Err` naming the
 -- field, never a file that reads back differently.
 
@@ -144,7 +144,7 @@ plan-of f = case f.atype of
       let utc = case tz of
             Some _ -> True
             None -> False in
-      Ok (Plan { pt = 2, aw = 8, signed = True, conv = if utc then conv else -1,
+      Ok (Plan { pt = 2, aw = 8, signed = True, conv = conv,
                  logical = Some [(8, WStruct [(1, WBool utc), (2, WStruct [(unit, empty-struct)])])] })
   TUtf8 -> Ok (Plan { pt = 6, aw = 0, signed = False, conv = 0, logical = Some [(1, empty-struct)] })
   TBinary -> Ok (Plan { pt = 6, aw = 0, signed = False, conv = -1, logical = None })
@@ -158,12 +158,12 @@ time-unit u = case u of
   Nano -> Some (3, -1)
   _ -> None
 
--- | Integers: INT32 up to 32 bits, INT64 for 64, annotated as pyarrow annotates them
--- (INT_8, INT_16, UINT_8 to UINT_64; plain int32 and int64 carry the logical type only).
+-- | Integers: INT32 up to 32 bits, INT64 for 64, with the converted types INT_8 to INT_64 and
+-- UINT_8 to UINT_64.
 int-plan: I64 -> Bool -> Result String Plan
 int-plan w s =
   let pt = if eq-i64 w 64 then 2 else 1 in
-  let conv = if s then (if eq-i64 w 8 then 15 else if eq-i64 w 16 then 16 else -1)
+  let conv = if s then (if eq-i64 w 8 then 15 else if eq-i64 w 16 then 16 else if eq-i64 w 32 then 17 else 18)
              else (if eq-i64 w 8 then 11 else if eq-i64 w 16 then 12 else if eq-i64 w 32 then 13 else 14) in
   if eq-i64 w 8 || eq-i64 w 16 || eq-i64 w 32 || eq-i64 w 64 then
       Ok (Plan { pt = pt, aw = wrapping-shr-i64 w 3, signed = s, conv = conv,
@@ -278,8 +278,9 @@ compress codec b =
 writable-codec: I64 -> Bool
 writable-codec c = eq-i64 c 0 || eq-i64 c 1 || eq-i64 c 2 || eq-i64 c 7
 
--- | A column chunk as written: its page (header and body) and its ColumnMetaData.
-data Chunk = { cbytes: Bytes, cmeta: List (I64, TW) }
+-- | A column chunk as written: its page (header and body), its size had the page not been
+-- compressed, and its ColumnMetaData.
+data Chunk = { cbytes: Bytes, plain-size: I64, cmeta: List (I64, TW) }
 
 -- | The chunk of column `a`, written at file position `at`.
 chunk: Field -> Plan -> I64 -> ArrowArray -> I64 -> Chunk
@@ -294,7 +295,7 @@ chunk f p codec a at =
   let usize = wrapping-add-i64 (bytes/len-i64 header) (bytes/len-i64 body) in
   let cm = [(1, WI32 p.pt), (2, WList 5 [WI32 0, WI32 3]), (3, WList 8 [WBin (string/to-bytes f.name)]),
               (4, WI32 codec), (5, WI64 a.len), (6, WI64 usize), (7, WI64 size), (9, WI64 at)] in
-  Chunk { cbytes = bytes-builder/finish (bytes-builder/push-bytes (bytes-builder/push-bytes (bytes-builder/with-capacity size) header) stored), cmeta = cm }
+  Chunk { cbytes = bytes-builder/finish (bytes-builder/push-bytes (bytes-builder/push-bytes (bytes-builder/with-capacity size) header) stored), plain-size = usize, cmeta = cm }
 
 -- File ------------------------------------------------------------------------------
 
@@ -311,22 +312,25 @@ plans fs acc = case fs of
 groups: List (Field, Plan) -> I64 -> List Batch -> I64 -> List Bytes -> List TW -> Result String (List Bytes, List TW)
 groups ps codec bs at out acc = case bs of
   Nil -> Ok (reverse out, reverse acc)
-  Cons b rest -> case columns ps codec b.columns at out Nil 0 of
+  Cons b rest -> case columns ps codec b.columns at out Nil 0 0 of
     Err e -> Err e
-    Ok (out2, metas, total) ->
-      let rg = WStruct [(1, WList 12 metas), (2, WI64 total), (3, WI64 b.rows)] in
+    Ok (out2, metas, (total, plain)) ->
+      let rg = WStruct [(1, WList 12 metas), (2, WI64 plain), (3, WI64 b.rows)] in
       groups ps codec rest (wrapping-add-i64 at total) out2 (Cons rg acc)
 
-columns: List (Field, Plan) -> I64 -> List ArrowArray -> I64 -> List Bytes -> List TW -> I64 -> Result String (List Bytes, List TW, I64)
-columns ps codec arrays at out acc total = case ps of
-  Nil -> Ok (out, reverse acc, total)
+-- | A batch's chunks and their metadata, then the bytes they take, `total`, and would take
+-- uncompressed, `plain`.
+columns: List (Field, Plan) -> I64 -> List ArrowArray -> I64 -> List Bytes -> List TW -> I64 -> I64 -> Result String (List Bytes, List TW, (I64, I64))
+columns ps codec arrays at out acc total plain = case ps of
+  Nil -> Ok (out, reverse acc, (total, plain))
   Cons (f, p) rest -> case arrays of
     Nil -> Err "a batch has fewer columns than the schema"
     Cons a more ->
       let c = chunk f p codec a at in
       let n = bytes/len-i64 c.cbytes in
-      let cc = WStruct [(2, WI64 at), (3, WStruct c.cmeta)] in
-      columns rest codec more (wrapping-add-i64 at n) (Cons c.cbytes out) (Cons cc acc) (wrapping-add-i64 total n)
+      -- file_offset, deprecated: 0, since the metadata is written in the footer only.
+      let cc = WStruct [(2, WI64 0), (3, WStruct c.cmeta)] in
+      columns rest codec more (wrapping-add-i64 at n) (Cons c.cbytes out) (Cons cc acc) (wrapping-add-i64 total n) (wrapping-add-i64 plain c.plain-size)
 
 push-all: BytesBuilder %1 -> List Bytes -> BytesBuilder
 push-all bb xs = case xs of

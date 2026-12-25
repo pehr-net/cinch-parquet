@@ -293,10 +293,12 @@ slot-bytes l kind =
 
 leaf-array: Leaf -> Element -> ArrowType -> I64 -> I64 -> I64 -> (Bytes, I64) -> Result String ArrowArray
 leaf-array l el kind e r count valid =
-  if is-null-type kind then Ok (ArrowArray { kind = TNull, len = count, nulls = count, validity = empty (), offsets = empty (),
+  if is-null-type kind && 0 < l.nv then Err "a value in a column annotated as always null"
+    else if is-null-type kind then Ok (ArrowArray { kind = TNull, len = count, nulls = count, validity = empty (), offsets = empty (),
                                               values = empty (), sizes = empty (), variadic = Nil, children = ArraysEnd, dict = NoDict })
     else if times-within count (slot-bytes l kind) l.limit < 0 then Err "column's values pass the limit"
     else if not (int-fits kind l.width) then Err "integer type wider than its column"
+    else if not (decimals-fit l (conv-of l kind) 0 (nat-of l.nv)) then Err "decimal value past its Arrow type's width"
     else if eq-i64 l.width 0 then
       case kind of
         TDecimal bits _ _ ->
@@ -316,6 +318,27 @@ leaf-array l el kind e r count valid =
           let out = data-bytes/new (nat-of size) in
           let _ = spread l e r c out in
           Ok (make kind count valid (data-bytes/new 0) out Nil)
+
+-- | Whether big-endian decimals `v` onward keep their value in `ow` bytes: what a longer one has
+-- before its last `ow` bytes must be its sign. Other conversions hold every value.
+decimals-fit: Leaf -> Conv -> I64 -> Nat -> Bool
+decimals-fit l c v k =
+  if k == 0 || c.mode < 3 || 4 < c.mode || (eq-i64 c.mode 3 && l.width <= c.ow) then True
+    else
+      let fixed = eq-i64 c.mode 3 in
+      let st = if fixed then wrapping-mul-i64 v l.width else le32-at l.offs (wrapping-mul-i64 4 v) in
+      let len = if fixed then l.width else wrapping-sub-i64 (le32-at l.offs (wrapping-mul-i64 4 (wrapping-add-i64 v 1))) st in
+      let src = if fixed then l.vals else l.data in
+      let extra = wrapping-sub-i64 len c.ow in
+      let sign = if 128 <= u8-at src (wrapping-add-i64 st extra) then 255 else 0 in
+      if extra <= 0 || all-byte src st sign (nat-of extra) then decimals-fit l c (wrapping-add-i64 v 1) (k - 1) else False
+
+-- | The `k` bytes from `i` are all `b`.
+all-byte: Bytes -> I64 -> I64 -> Nat -> Bool
+all-byte src i b k =
+  if k == 0 then True
+    else if ne-i64 (u8-at src i) b then False
+    else all-byte src (wrapping-add-i64 i 1) b (k - 1)
 
 -- | An integer type, whose width the file gives, is one Arrow has and no wider than the
 -- column's values.
@@ -456,7 +479,7 @@ fill-byte out at b k =
       fill-byte out (wrapping-add-i64 at 1) b (k - 1)
 
 -- | `len` big-endian bytes from `src` at `p`, written as `ow` little-endian
--- bytes at `at`, sign-extended. Longer input keeps its low `ow` bytes.
+-- bytes at `at`, sign-extended. Longer input keeps its low `ow` bytes (`decimals-fit`).
 from-big-endian: Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> Unit
 from-big-endian out at ow src p len =
   let neg = 0 < len && 128 <= u8-at src p in

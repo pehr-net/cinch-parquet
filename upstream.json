@@ -8,7 +8,7 @@
    "licence_file": "LICENSE",
    "roles": ["format-spec"],
    "stable": "^apache-parquet-format-(\\d+)\\.(\\d+)\\.(\\d+)$",
-   "note": "Pinned at the newest release on 2026-12-23, when the pin was first recorded; the format the reader and writer implement. Only AlpEncoding.md and Encodings.md were opened while the code was written (NOTICE).",
+   "note": "Pinned at the newest release on 2026-12-23, when the pin was first recorded; the format the reader and writer implement. Only AlpEncoding.md and Encodings.md were opened while the code was written (NOTICE); the modules were read against the pages below afterwards (docs/specification.md).",
    "modules": {
     "parquet/thrift.cinch": ["src/main/thrift/parquet.thrift"],
     "parquet/meta.cinch": ["src/main/thrift/parquet.thrift"],

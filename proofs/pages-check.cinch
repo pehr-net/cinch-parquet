@@ -25,6 +25,6 @@ main: [IO] Int
 main =
   let dst = bytes/new 8 in
   let n = rle-decode (from-list [16, 5]) 0 2 3 8 dst 0 1 in
-  let cm = ColMeta { cptype = 1, codec = 0, nvalues = 0, uncompressed = 0, compressed = 0, data-offset = 4, dict-offset = -1 } in
+  let cm = ColMeta { cptype = 1, codec = 0, nvalues = 0, uncompressed = 0, compressed = 0, data-offset = 4, dict-offset = -1, elsewhere = "" } in
   if eq-i64 n 8 && eq-i64 (u8-at dst 7) 5 && eq-i64 (chunk-start cm) 4 && eq-i64 (times-within 3 5 14) -1 && eq-i64 (times-within 3 5 15) 15
     && eq-i64 (bits-at dst 0) 361700864190383365 && eq-i64 (run-take 9 8) 8 && eq-i64 (times 3 5) 15 then 0 else 1

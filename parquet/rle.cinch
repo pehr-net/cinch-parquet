@@ -373,9 +373,10 @@ rle-go src pos end bw n dst at w done k =
           let run = wrapping-shr-i64 h 1 in
           let vbytes = wrapping-shr-i64 (wrapping-add-i64 bw 7) 3 in
           let take = run-take run left in
-          if run < 0 || wrapping-sub-i64 end p < vbytes then done
+          let v = bit-and-i64 (bits-at src p) (mask-of (wrapping-mul-i64 vbytes 8)) in
+          -- The value fills whole bytes; one that needs more than `bw` bits is no value of them.
+          if run < 0 || wrapping-sub-i64 end p < vbytes || mask-of bw < v then done
             else
-              let v = bit-and-i64 (bits-at src p) (mask-of (wrapping-mul-i64 vbytes 8)) in
               let _ = fill dst (wrapping-add-i64 at done) w v (nat-of take) in
               rle-go src (past p vbytes) end bw n dst at w (past done take) (k - 1)
 
@@ -454,7 +455,8 @@ dbp-decode src pos end dst at w cap =
   let total = if cap < total0 then cap else total0 in
   let p = pair-b d in
   let per = div-or-zero block minis in
-  if p < 0 || block <= 0 || minis <= 0 || ne-i64 (bit-and-i64 block 127) 0 || ne-i64 (bit-and-i64 per 31) 0 then (0, -1)
+  if p < 0 || block <= 0 || minis <= 0 || ne-i64 (bit-and-i64 block 127) 0 || ne-i64 (bit-and-i64 per 31) 0
+      || ne-i64 (wrapping-mul-i64 per minis) block then (0, -1)
     else if total <= 0 then (0, p)
     else
       let first = zz (pair-a d) in
