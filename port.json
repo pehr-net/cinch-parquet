@@ -294,7 +294,21 @@
     "tested": "conformance, over parquet-testing's compressed files",
     "note": "no proof here covers them, and gzip takes no limit on its output"
    },
-   "lemmas-used": {
+   "library-crc64": {
+   "assumed": "the standard library's test for a processor's carry-less multiply (text/crc64, reached through its codecs) does what its declaration says: its body is assembly the compiler takes on trust",
+   "relied_on_by": [
+    "kernel/bounds",
+    "kernel/no-overflow",
+    "kernel/bounded-output",
+    "kernel/matches-reference"
+   ],
+   "tested": "nothing",
+   "note": "the claims' builds include it because parquet/codec imports the codecs; no page format here uses a CRC-64",
+   "lemmas": [
+    "text/crc64.cinch:prim:text/crc64.crc64-has-clmul#4285685712243975574"
+   ]
+  },
+  "lemmas-used": {
     "assumed": "where a decoder moves a position by a size (past), it has first compared that size with the room left, as past-advances and past-stays require",
     "relied_on_by": [
      "kernel/no-overflow"
