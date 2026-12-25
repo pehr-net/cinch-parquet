@@ -167,20 +167,34 @@ page-header b pos =
       let t = int-field fs 1 -1 in
       let usz = int-field fs 2 0 in
       let csz = int-field fs 3 0 in
-      let base = PageHeader { page-type = t, usize = usz, csize = csz, nvals = 0, encoding = 0, def-enc = 3, rep-enc = 3,
-                              nnulls = 0, nrows = 0, def-len = 0, rep-len = 0, v2-compressed = True } in
-      let own = if eq-i64 t 0 then struct-field fs 5 else if eq-i64 t 2 then struct-field fs 7
-                else if eq-i64 t 3 then struct-field fs 8 else None in
-      case own of
-        None -> if eq-i64 t 0 || eq-i64 t 2 || eq-i64 t 3 then None else Some (base, cur-pos c)
-        Some d ->
-          let h = if eq-i64 t 3 then
-                      PageHeader { page-type = t, usize = usz, csize = csz, nvals = int-field d 1 0, encoding = int-field d 4 0,
-                                   def-enc = 3, rep-enc = 3, nnulls = int-field d 2 0, nrows = int-field d 3 0,
-                                   def-len = int-field d 5 0, rep-len = int-field d 6 0, v2-compressed = ne-i64 (int-field d 7 1) 0 }
-                    else
-                      PageHeader { page-type = t, usize = usz, csize = csz, nvals = int-field d 1 0, encoding = int-field d 2 0,
-                                   def-enc = (if eq-i64 t 0 then int-field d 3 3 else 3), rep-enc = (if eq-i64 t 0 then int-field d 4 3 else 3),
-                                   nnulls = 0, nrows = 0, def-len = 0, rep-len = 0, v2-compressed = True }
-          in
-          Some (h, cur-pos c)
+      let header = own-header t fs in
+      case header of
+        None ->
+          if eq-i64 t 0 || eq-i64 t 2 || eq-i64 t 3 then None
+          else Some (header-with t usz csz TFEnd, cur-pos c)
+        Some d -> Some (header-with t usz csz d, cur-pos c)
+
+-- | The struct in a PageHeader's fields that a page of type `t` calls for.
+own-header: I64 -> TFields -> Option TFields
+own-header t fs =
+  if eq-i64 t 0 then struct-field fs 5
+  else if eq-i64 t 2 then struct-field fs 7
+  else if eq-i64 t 3 then struct-field fs 8
+  else None
+
+-- | The header of a page of type `t` from that struct's fields: the same field number means one
+-- thing in a v2 page and another in the other two.
+header-with: I64 -> I64 -> I64 -> TFields -> PageHeader
+header-with t usz csz d =
+  let v1 = eq-i64 t 0 in
+  let v2 = eq-i64 t 3 in
+  let enc = int-field d (if v2 then 4 else 2) 0 in
+  let denc = (if v1 then int-field d 3 3 else 3) in
+  let renc = (if v1 then int-field d 4 3 else 3) in
+  let nulls = (if v2 then int-field d 2 0 else 0) in
+  let rows = (if v2 then int-field d 3 0 else 0) in
+  let dlen = (if v2 then int-field d 5 0 else 0) in
+  let rlen = (if v2 then int-field d 6 0 else 0) in
+  let packed = (if v2 then ne-i64 (int-field d 7 1) 0 else True) in
+  PageHeader { page-type = t, usize = usz, csize = csz, nvals = int-field d 1 0, encoding = enc, def-enc = denc, rep-enc = renc,
+               nnulls = nulls, nrows = rows, def-len = dlen, rep-len = rlen, v2-compressed = packed }

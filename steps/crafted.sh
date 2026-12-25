@@ -7,7 +7,7 @@ set -o pipefail
 . steps/env.sh
 opt=${1:-2}
 rm -f "$PROGRAMS/pqread"
-stage3 pqread.cinch "$opt" 2>&1 | tail -20
+stage3 pqread.cinch "$opt" 2>&1 | brief
 [ -x "$PROGRAMS/pqread" ] || { echo "pqread: build failed"; exit 1; }
 cargo build --release --offline --locked --quiet --manifest-path competitors/Cargo.toml \
   --target-dir "$COMPETITORS" --bin pq2ipc || exit 1

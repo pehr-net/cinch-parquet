@@ -10,9 +10,9 @@ set -o pipefail
 . steps/env.sh
 opt=${1:-2}
 rm -f "$PROGRAMS/pqread" "$PROGRAMS/pqwrite" "$PROGRAMS/bitcheck"
-stage3 pqread.cinch "$opt" 2>&1 | tail -20
-stage3 pqwrite.cinch "$opt" 2>&1 | tail -20
-stage3 bitcheck.cinch "$opt" 2>&1 | tail -20
+stage3 pqread.cinch "$opt" 2>&1 | brief
+stage3 pqwrite.cinch "$opt" 2>&1 | brief
+stage3 bitcheck.cinch "$opt" 2>&1 | brief
 [ -x "$PROGRAMS/pqread" ] || { echo "pqread: build failed"; exit 1; }
 [ -x "$PROGRAMS/pqwrite" ] || { echo "pqwrite: build failed"; exit 1; }
 [ -x "$PROGRAMS/bitcheck" ] || { echo "bitcheck: build failed"; exit 1; }

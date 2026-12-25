@@ -37,7 +37,7 @@ is named.
 
 ## Rules broken until this reading, now fixed
 
-Each fix has a test beside it. Neither the fixes nor the tests have been built or run yet.
+Each fix has a test beside it. The fixed reader builds; the tests have not been run yet.
 
 - **a1.** A repeated run's value was kept whole, so a definition level of 3 passed where the most is 1
   and the row read as a value of 0 that is not in the file. A run of such a value now does not decode.

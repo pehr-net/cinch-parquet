@@ -23,6 +23,13 @@ stage3() {
     --out "$PROGRAMS" --opt "$opt" "$@" "$entry"
 }
 
+# What a build said, short: its first 60 lines, where an error is named, and its last 20.
+brief() {
+  awk 'NR <= 60 { print; next } { last[NR % 20] = $0 }
+       END { if (NR > 80) print "[" NR - 80 " lines left out]"
+             for (i = (NR > 80 ? NR - 19 : 61); i <= NR; i++) print last[i % 20] }'
+}
+
 # The routes' sources, shipped from cinch-bindings as project/ (port.json, sources).
 need_routes() {
   [ -d project/route ] || { echo "no route sources under project/ (port.json, sources)" >&2; exit 1; }
