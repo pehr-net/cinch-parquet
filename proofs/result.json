@@ -1,6 +1,6 @@
 {
- "date": "2026-12-25T12:35:23-0600",
- "port_commit": "3d61fee95",
+ "date": "2026-12-25T13:47:02-0600",
+ "port_commit": "c49243c17",
  "machine": "cincha",
  "opt": 2,
  "compiler": {
@@ -18,7 +18,7 @@
  },
  "claims": {
   "effects/pure-core": {
-   "claim": "no export of parquet/read, write or the nine modules they are made of has an effect in its type, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 10 prims, each a load from a raw address that nothing here checks, and foreign/managed, which keeps a mapped file alive. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
+   "claim": "no export of parquet/read, write or the nine modules they are made of has an effect in its type, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: the 10 prims of arrow/view and arrow/buf, each a load from a raw address that nothing here checks, and foreign/managed, which keeps a mapped file alive. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
    "entry": "pqwrite.cinch",
    "surface": [
     "parquet/read.cinch",
@@ -35,9 +35,9 @@
    ],
    "foreign": null,
    "trusts": {
-    "arrow/buf.raw-u8": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
-    "arrow/buf.raw-le32": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
-    "arrow/buf.raw-le64": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/view.raw-u8": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/view.raw-le32": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/view.raw-le64": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
     "arrow/buf.slot-s8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
     "arrow/buf.slot-u8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
     "arrow/buf.slot-s16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
@@ -74,7 +74,7 @@
    }
   },
   "effects/capability-only": {
-   "claim": "no export of parquet/read, write or the nine modules they are made of does input or output, so none reaches a network, file, clock, environment or random source without a capability: the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 10 prims, each a load from a raw address that nothing here checks, and foreign/managed, which keeps a mapped file alive",
+   "claim": "no export of parquet/read, write or the nine modules they are made of does input or output, so none reaches a network, file, clock, environment or random source without a capability: the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: the 10 prims of arrow/view and arrow/buf, each a load from a raw address that nothing here checks, and foreign/managed, which keeps a mapped file alive",
    "entry": "pqwrite.cinch",
    "surface": [
     "parquet/read.cinch",
@@ -91,9 +91,9 @@
    ],
    "foreign": null,
    "trusts": {
-    "arrow/buf.raw-u8": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
-    "arrow/buf.raw-le32": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
-    "arrow/buf.raw-le64": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/view.raw-u8": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/view.raw-le32": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/view.raw-le64": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
     "arrow/buf.slot-s8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
     "arrow/buf.slot-u8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
     "arrow/buf.slot-s16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",

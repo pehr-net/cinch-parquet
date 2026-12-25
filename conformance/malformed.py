@@ -12,7 +12,8 @@ the Rust `parquet` crate do with the changed file is reported beside it, and nev
 files of PASSED_OVER carry an annotation a reader should pass over, and must read as their
 well-formed twins do. Where pyarrow refuses a valid file, STATED has the reading, worked out from
 the specification by hand: two of LISTS, and one twin. The files of WIDE have what a loop that
-keeps stack for each item would stop at, and with --writer some are written back too. With
+keeps stack for each item would stop at, and with --writer some are written back too. The files of TYPES hold one type each at its ends,
+judged by pyarrow and the Rust crate (ENUM by the specification), and what the writer makes of them is read by pyarrow too. With
 --observe nothing is judged: the report says what a pqread does with each file.
 
 Every program reads under a limit of time, memory and stack, since a changed count can ask for either,
@@ -39,7 +40,8 @@ SOME = 25_000_000    # and one of 200 MB, which a machine would grant without a 
 M64 = (1 << 64) - 1
 STACK = '2M'   # a Rust thread's, on which a call from Rust runs the reader
 INT32, INT64, DOUBLE, BYTES_, FIXED = 1, 2, 5, 6, 7
-LIST, DECIMAL, TIME, TIMESTAMP, INTEGER, UNKNOWN = 3, 5, 7, 8, 10, 11   # LogicalType's fields
+LIST, ENUM, DECIMAL, DATE, TIME, TIMESTAMP, INTEGER, UNKNOWN = 3, 4, 5, 6, 7, 8, 10, 11   # LogicalType's fields
+MILLIS, MICROS, NANOS = 1, 2, 3   # TimeUnit's
 SNAPPY = 1
 PLAIN, DELTA, DELTA_LENGTH, DICTIONARY, SPLIT = 0, 5, 6, 8, 9
 REQUIRED, OPTIONAL, REPEATED = 0, 1, 2
@@ -121,6 +123,9 @@ def column(name, ptype, pages, n, rep=REQUIRED, dict_page=b'', path=None, **elem
         el[10] = element['logical']
     if 'converted' in element:
         el[6] = I32(element['converted'])
+    if 'decimal' in element:   # as writers give it: by both types, and in the element's own two fields
+        scale, precision = element['decimal']
+        el |= {6: I32(5), 7: I32(scale), 8: I32(precision), 10: {DECIMAL: {1: I32(scale), 2: I32(precision)}}}
     return {'element': el, 'dict': dict_page, 'pages': pages, 'n': n, 'ptype': ptype, 'path': path or [name],
             'codec': element.get('codec', 0), 'chunk': element.get('chunk', {}), 'meta': element.get('meta', {})}
 
@@ -243,6 +248,19 @@ def digits(ptype, precision, scale, raw, width=0):
     """One DECIMAL value, `raw` its stored bytes."""
     return parquet([column('x', ptype, page(raw, 1, PLAIN), 1, width=width,
                            logical={DECIMAL: {1: I32(scale), 2: I32(precision)}})], 1)
+
+
+def typed(ptype, held, width=0, **element):
+    """An optional column of `held` with a null in the middle: whole numbers for INT32 and INT64, else bytes."""
+    k = len(held) // 2
+    body = levels(varint(k << 1) + b'\1' + varint(1 << 1) + b'\0' + varint((len(held) - k) << 1) + b'\1')
+    body += le(held, 4 * ptype) if ptype in (INT32, INT64) else b''.join((le([len(v)], 4) if ptype == BYTES_ else b'') + v for v in held)
+    return parquet([column('x', ptype, page(body, len(held) + 1, PLAIN), len(held) + 1, rep=OPTIONAL, width=width, **element)], len(held) + 1)
+
+
+def big(v, n):
+    """A decimal's bytes, high byte first."""
+    return v.to_bytes(n, 'big', signed=True)
 
 
 def flags(level_runs, held, **over):
@@ -458,6 +476,39 @@ WIDE = [
     ('wide-metadata', '100,000 key-value entries', many(entries=100_000)),
 ]
 WRITTEN = {'wide-columns', 'wide-row', 'wide-groups'}   # and written back: the writer takes flat tables
+# A type at its ends, for those no parquet-testing file holds: by its logical type, and by the converted
+# type older writers give. (name, what it is, file)
+DAY = 86_400
+ENDS = {w: [0, 1, (1 << w - 1) - 1, -(1 << w - 1), -1] for w in (32, 64)}
+UNSIGNED = {w: [0, 1, (1 << w - 1) - 1, 1 << w - 1, (1 << w) - 1] for w in (8, 16, 32)}
+UNITS = (('milliseconds', MILLIS, 10**3), ('microseconds', MICROS, 10**6), ('nanoseconds', NANOS, 10**9))
+NAMES = [b'', b'RED', 'gr\u00fcn'.encode()]
+NINES = [0, 1, -1, 10**76 - 1, 1 - 10**76]
+TYPES = [
+    ('type-enum', 'ENUM', typed(BYTES_, NAMES, logical={ENUM: {}})),
+    ('type-enum-converted', 'ENUM, the converted type', typed(BYTES_, NAMES, converted=4)),
+    *((f'type-uint{w}', f'an unsigned integer of {w} bits', typed(INT32, held, logical={INTEGER: {1: I8(w), 2: False}})) for w, held in UNSIGNED.items()),
+    *((f'type-uint{w}-converted', f'UINT_{w}, the converted type', typed(INT32, held, converted=c)) for (w, held), c in zip(UNSIGNED.items(), (11, 12, 13), strict=True)),
+    ('type-date', 'DATE', typed(INT32, ENDS[32], logical={DATE: {}})),
+    ('type-date-converted', 'DATE, the converted type', typed(INT32, ENDS[32], converted=6)),
+    *((f'type-time-{name}', f'TIME in {name}', typed(INT32 if unit == MILLIS else INT64, [0, 1, DAY * second - 1],
+                                                    logical={TIME: {1: False, 2: {unit: {}}}})) for name, unit, second in UNITS),
+    ('type-time-milliseconds-converted', 'TIME_MILLIS, the converted type', typed(INT32, [0, 1, DAY * 10**3 - 1], converted=7)),
+    ('type-time-microseconds-converted', 'TIME_MICROS, the converted type', typed(INT64, [0, 1, DAY * 10**6 - 1], converted=8)),
+    *((f'type-timestamp-{name}-{zone}', f'TIMESTAMP in {name}, {zone}', typed(INT64, ENDS[64], logical={TIMESTAMP: {1: zone == 'utc', 2: {unit: {}}}}))
+      for name, unit, _ in UNITS for zone in ('utc', 'local')),
+    ('type-timestamp-milliseconds-converted', 'TIMESTAMP_MILLIS, the converted type', typed(INT64, ENDS[64], converted=9)),
+    ('type-timestamp-microseconds-converted', 'TIMESTAMP_MICROS, the converted type', typed(INT64, ENDS[64], converted=10)),
+    ('type-decimal-76-fixed', 'a decimal of 76 digits in 32 bytes', typed(FIXED, [big(v, 32) for v in NINES], 32, decimal=(7, 76))),
+    ('type-decimal-76-bytes', 'the same in byte arrays, each as short as its value', typed(
+        BYTES_, [big(v, (v.bit_length() + 8) // 8) for v in NINES], decimal=(7, 76))),
+    ('type-decimal-39', 'a decimal of 39 digits, the first past 128 bits', typed(
+        FIXED, [big(v, 17) for v in (0, 1, -1, 10**39 - 1, 1 - 10**39)], 17, decimal=(0, 39))),
+]
+# The writer takes these: pyarrow must read what it writes as it reads the file it was read from.
+WRITTEN_TYPES = {name for name, _, _ in TYPES if name.startswith(('type-uint', 'type-date', 'type-timestamp'))}
+# The Rust crate judges these beside pyarrow: all but ENUM, which both read as bytes (STATED).
+TWO_JUDGES = {name for name, _, _ in TYPES if not name.startswith('type-enum')}
 # The limit on a buffer: 64 bytes for each byte a chunk stores, or a floor where that is less. The floor
 # is read-parquet's 2 GiB, which `least` lowers to 64 here so that a small file is past it; `most` is
 # read-parquet-limit's, which no file raises. A value counts for eight bytes, and one is added.
@@ -481,8 +532,10 @@ LIMITS = [
 # What a file reads as where pyarrow 23 refuses it, by the specification's text. The crate reads the two
 # lists as lists of lists, without the group between. -5 in 17 bytes, one more than pyarrow takes, is
 # the `fb` and fifteen `ff` of Arrow's 16, low byte first. The third rule makes the repeated group
-# itself the element, required, and the repeated field in it a list of its own.
+# itself the element, required, and the repeated field in it a list of its own. An ENUM is text to a
+# reader with no type of its own for it; pyarrow and the crate read bytes.
 STATED = {
+    **{name: 'field x: string rows 4 column x "x" null "x524544" "x6772c3bc6e"' for name in ('type-enum', 'type-enum-converted')},
     'wide-groups': 'field x: int32 not null rows 100000 column x' + ' 7' * 100_000,
     'wide-metadata': 'field x: int32 not null rows 0 column x',
     'wide-columns': wide_text(100_000),
@@ -612,15 +665,18 @@ def main():
                       if name.split('-')[0] != 'wide']
             wanted = STATED.get(name) or plain(others[0][1][2])
             failed = ran[0] != 0 or plain(ran[2]) != wanted
+            if name in TWO_JUDGES:
+                failed = failed or any(r[0] != 0 or plain(r[2]) != wanted for _, r in others)
         else:
             twin.write_bytes(good)
             code, wanted, whole, _ = run([pqread, str(twin)])
             failed = ran[0] != 0 or code != 0 or ran[2] != whole
             others = []
-        if writer and name in WRITTEN:
+        if writer and name in WRITTEN | WRITTEN_TYPES:
             again = where / f'{name}.written.parquet'
             wrote = run([writer, str(ours), str(again), '0'])
-            back = run([pqread, str(again)]) if wrote[0] == 0 else wrote
+            again_by = [sys.executable, '-I', __file__, '--read', 'pyarrow', str(again), pq2ipc] if name in WRITTEN_TYPES else [pqread, str(again)]
+            back = run(again_by) if wrote[0] == 0 else wrote
             if wrote[0] != 0 or plain(back[2]) != wanted:
                 failed, ran = True, (back[0], f'written back: exit {back[0]}: {back[1]}', '', None)
         return [f'{"FAILED" if failed else "read"} {name}: {what}\n  ours: {ran[1]}'
@@ -650,6 +706,13 @@ def main():
         misread = sum(failed for _, failed in read)
         rows.append(f'{len(alike) - misread} of {len(alike)} files read as the specification says: {len(PASSED_OVER)} annotations passed over, {len(LISTS)} lists, {len(WIDE)} of many columns')
         RUNNER.leave(report, 'crafted-read', len(alike) - misread, len(alike))
+        bad += misread
+        with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
+            held = list(pool.map(same, [(name, what, None, file) for name, what, file in TYPES]))
+        rows += [line for lines, _ in held for line in lines]
+        misread = sum(failed for _, failed in held)
+        rows.append(f'{len(TYPES) - misread} of {len(TYPES)} files of one type each read as pyarrow and the crate have them (ENUM as the specification has it), {len(WRITTEN_TYPES)} of them written back')
+        RUNNER.leave(report, 'crafted-types', len(TYPES) - misread, len(TYPES))
         bad += misread
         held = [limited(case) for case in LIMITS]
         rows += [line for lines, _ in held for line in lines]

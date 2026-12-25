@@ -16,7 +16,7 @@ projects, or the Cinch project. Where this reader and the format disagree, the b
 
 ## What works
 
-The conformance and proof results below are of one commit, `3d61fee`, on Cinch `dd48b4847` with no
+The conformance and proof results below are of one commit, `c49243c`, on Cinch `dd48b4847` with no
 patches (2026-12-25). The speed figures are older, and say of what. Not checked: files from
 writers beyond those named, fuzzing, and memory for all of a file's buffers together.
 
@@ -32,10 +32,11 @@ writers beyond those named, fuzzing, and memory for all of a file's buffers toge
 | LZO, Brotli, BIT_PACKED levels, encrypted footers and columns | Refused with an error naming what stopped it | No reference here reads a file that needs one |
 | Writer: flat columns (booleans, integers of 8 to 64 bits, floats, date32, timestamps, strings, binaries), nullable or not, PLAIN values and RLE definition levels, one page per column chunk and one row group per batch; uncompressed, Snappy, gzip, LZ4 raw | Written | pyarrow reads every written file as it reads the original (below) |
 | Writer: nested types, decimals, half floats, dictionary and delta encodings, several pages a chunk, statistics; Zstandard | Next | Zstandard waits for a sound compressor: other decoders refuse frames from the one in Cinch's standard library (friction 49) |
+| Reader: a limit on a whole read, as an option | Later | Today's limit is of one buffer, so a file of many small chunks can take many times it ("Malformed files and limits") |
 | Benchmarks against the `parquet` crate and pyarrow | Written | "Speed" |
 
 **Conformance: all 84 parquet-testing files that a reference reads give the same schema and the
-same values here** (`run.py conformance`; 102 files at parquet-testing `dd09f358`; cinch-arrow `55ed7d4`),
+same values here** (`run.py conformance`; 102 files at parquet-testing `dd09f358`; cinch-arrow `3ed785c`),
 and all 212 files and codecs written read back the same in pyarrow. The counts, crafted files
 included, are in [conformance/result.json](conformance/result.json).
 `conformance/run.py` reads each file with `pqread` and with a reference, and compares their
@@ -90,6 +91,11 @@ that fails a check is refused with an error naming the column, never read as oth
   file. This is a list of cases, not fuzzing.
 - **Files of many items are read and written on a 2 MiB stack**, a Rust thread's: 100,000 columns,
   struct fields, row groups or key-value entries, among the 17. The writer takes the flat ones.
+- **26 crafted files hold one type each, at its largest and smallest values**, for the types no
+  parquet-testing file has: unsigned integers of 8 to 32 bits, DATE, TIME, timestamps in every unit,
+  and decimals past 38 digits. pyarrow and the Rust crate both judge them, and 16 are written back.
+  ENUM is judged by the specification: here it reads as a string, as the specification advises a
+  reader that has no enum type, where pyarrow and the crate give binary.
 - **Every buffer has a limit.** With `read-parquet` a column chunk's buffers may each have
   2,147,483,647 bytes, or 64 times the bytes the chunk stores where that is more, so a chunk that
   stores its values is read whatever its size. Refused is one past both, such as 300 million equal
