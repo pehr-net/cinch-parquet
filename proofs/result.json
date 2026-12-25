@@ -1,27 +1,331 @@
 {
- "date": "2026-12-24T14:50:38-0600",
- "port_commit": "06c9ae032-dirty",
- "machine": "chatg",
- "stage3": "/var/lib/cinch-arrow/work/cinch-stage3-up/build/bootstrap/stage3",
+ "date": "2026-12-24T18:20:15-0600",
+ "port_commit": "76a01248a",
+ "machine": "cinchb",
  "opt": 2,
+ "compiler": {
+  "name": "Cinch Stage 3",
+  "upstream_rev": "dd48b48474aad47897522d8d913bd199ddaefb62",
+  "upstream_date": "2026-12-24",
+  "patches": [],
+  "tree_diff_sha256": null,
+  "stage3_sha256": "34daddd195625ed613a2c95cbb310ffd1e82a20e470bc2080ffb42f0abe835b3",
+  "driver_sha256": "e0c6a619f9597c76fcfa28d2a11e910ae8a1117cac18b691be8d116ee14ed50c",
+  "driver_key": "b70a627fa3773d2a",
+  "target": "x86_64-pc-linux-gnu",
+  "llvm": "Ubuntu clang version 21.1.8 (6ubuntu1)",
+  "os": "Ubuntu 26.04.1 LTS"
+ },
  "claims": {
-  "kernel/matches-reference": {
-   "claim": "parquet/alp's integer step inverts the specification's encoder (AlpEncoding.md, PackedValues): for every 32-bit integer (FLOAT) and every 64-bit integer (DOUBLE), adding the frame to the stored difference gives the integer back, whatever the frame; and packed values take the least whole number of bytes that holds them",
-   "check": "proofs/alp-check.cinch",
+  "effects/pure-core": {
+   "claim": "no export of parquet/read, write or the nine modules they are made of has an effect in its type, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 17 prims, twelve of which load from a raw address that nothing here checks, and foreign/managed, which keeps a mapped file alive. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
+   "entry": "pqwrite.cinch",
+   "surface": [
+    "parquet/read.cinch",
+    "parquet/write.cinch",
+    "parquet/alp.cinch",
+    "parquet/assemble.cinch",
+    "parquet/bytes.cinch",
+    "parquet/codec.cinch",
+    "parquet/column.cinch",
+    "parquet/meta.cinch",
+    "parquet/rle.cinch",
+    "parquet/schema.cinch",
+    "parquet/thrift.cinch"
+   ],
+   "foreign": null,
+   "trusts": {
+    "arrow/buf.raw-u8": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/buf.raw-le32": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/buf.raw-le64": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/buf.slot-s8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-u8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-s16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-u16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-s32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-u32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-i64": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.l-add": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-sub": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-and": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-shr": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-lt": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-ld64": "loads by address in a speed experiment; the caller checks the range once, by hand",
+    "arrow/buf.l-ld8": "loads by address in a speed experiment; the caller checks the range once, by hand",
+    "foreign/managed": "keeps a mapped file open while a slice of it is alive, and unmaps it after the last"
+   },
+   "outcome": "proved",
+   "reasons": [],
+   "files": {
+    "parquet/alp.cinch": "11760f9cb5f6410837e5c1759afa708231c3d34e",
+    "parquet/assemble.cinch": "180dcebf124e4d13c3a80da3882cb8b072ef8429",
+    "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
+    "parquet/codec.cinch": "2f008cc9d8a7282bab33fc2f6bc09b5248def64d",
+    "parquet/column.cinch": "9a9ff5fa247ad4004b047f8c0ceaa9aa9eaee9f5",
+    "parquet/load.cinch": "226e992c01c021aea4f70eaa56b6122e1a0b0ef0",
+    "parquet/meta.cinch": "4219ccc3ef17c6aca3f6fec89923737786865af8",
+    "parquet/read.cinch": "54f5a5141b2d0e24c3e57504380ff787fff572f8",
+    "parquet/rle.cinch": "dad1bc6c59a8064eaf4e4a00121ef6ad429476cf",
+    "parquet/schema.cinch": "e66b21bf34927337ab495ab90b1050b5139cc278",
+    "parquet/thrift.cinch": "1053564ba94593cb92550625471c79e99dca3926",
+    "parquet/write.cinch": "6f37cc6ad3bf57d869a5d12e48a683ed3d1cf382",
+    "pqwrite.cinch": "30c77b4b1bf8538358059c73391199ea8e0b8bf5",
+    "proofs/false/effects-ambient/clock-read.cinch": "6e802579a4ad2a65e737c22ea93445fd65d0e031",
+    "proofs/false/effects-ambient/clock-read/bytes.cinch": "3878c19e28cdf8f03c5e4ab52aa37e9a4dac00b1",
+    "proofs/false/effects-ambient/file-read.cinch": "477ec6a1a34c2191a47b704a66f3eb99d389c2d9",
+    "proofs/false/effects-ambient/file-read/bytes.cinch": "6811bb30eda5207f322386d211d4056e91b555ce"
+   },
+   "false": {
+    "proofs/false/effects-ambient/clock-read.cinch": "refused",
+    "proofs/false/effects-ambient/file-read.cinch": "refused"
+   }
+  },
+  "effects/capability-only": {
+   "claim": "no export of parquet/read, write or the nine modules they are made of does input or output, so none reaches a network, file, clock, environment or random source without a capability: the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: arrow/buf's 17 prims, twelve of which load from a raw address that nothing here checks, and foreign/managed, which keeps a mapped file alive",
+   "entry": "pqwrite.cinch",
+   "surface": [
+    "parquet/read.cinch",
+    "parquet/write.cinch",
+    "parquet/alp.cinch",
+    "parquet/assemble.cinch",
+    "parquet/bytes.cinch",
+    "parquet/codec.cinch",
+    "parquet/column.cinch",
+    "parquet/meta.cinch",
+    "parquet/rle.cinch",
+    "parquet/schema.cinch",
+    "parquet/thrift.cinch"
+   ],
+   "foreign": null,
+   "trusts": {
+    "arrow/buf.raw-u8": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/buf.raw-le32": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/buf.raw-le64": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
+    "arrow/buf.slot-s8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-u8": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-s16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-u16": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-s32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-u32": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.slot-i64": "loads one slot of a mapped column by address, for speed; the whole range is checked once, by hand, in cinch-arrow",
+    "arrow/buf.l-add": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-sub": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-and": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-shr": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-lt": "one machine instruction on integers, touching no memory; part of a speed experiment",
+    "arrow/buf.l-ld64": "loads by address in a speed experiment; the caller checks the range once, by hand",
+    "arrow/buf.l-ld8": "loads by address in a speed experiment; the caller checks the range once, by hand",
+    "foreign/managed": "keeps a mapped file open while a slice of it is alive, and unmaps it after the last"
+   },
+   "outcome": "proved",
+   "reasons": [],
+   "files": {
+    "parquet/alp.cinch": "11760f9cb5f6410837e5c1759afa708231c3d34e",
+    "parquet/assemble.cinch": "180dcebf124e4d13c3a80da3882cb8b072ef8429",
+    "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
+    "parquet/codec.cinch": "2f008cc9d8a7282bab33fc2f6bc09b5248def64d",
+    "parquet/column.cinch": "9a9ff5fa247ad4004b047f8c0ceaa9aa9eaee9f5",
+    "parquet/load.cinch": "226e992c01c021aea4f70eaa56b6122e1a0b0ef0",
+    "parquet/meta.cinch": "4219ccc3ef17c6aca3f6fec89923737786865af8",
+    "parquet/read.cinch": "54f5a5141b2d0e24c3e57504380ff787fff572f8",
+    "parquet/rle.cinch": "dad1bc6c59a8064eaf4e4a00121ef6ad429476cf",
+    "parquet/schema.cinch": "e66b21bf34927337ab495ab90b1050b5139cc278",
+    "parquet/thrift.cinch": "1053564ba94593cb92550625471c79e99dca3926",
+    "parquet/write.cinch": "6f37cc6ad3bf57d869a5d12e48a683ed3d1cf382",
+    "pqwrite.cinch": "30c77b4b1bf8538358059c73391199ea8e0b8bf5",
+    "proofs/false/effects-ambient/clock-read.cinch": "6e802579a4ad2a65e737c22ea93445fd65d0e031",
+    "proofs/false/effects-ambient/clock-read/bytes.cinch": "3878c19e28cdf8f03c5e4ab52aa37e9a4dac00b1",
+    "proofs/false/effects-ambient/file-read.cinch": "477ec6a1a34c2191a47b704a66f3eb99d389c2d9",
+    "proofs/false/effects-ambient/file-read/bytes.cinch": "6811bb30eda5207f322386d211d4056e91b555ce"
+   },
+   "false": {
+    "proofs/false/effects-ambient/clock-read.cinch": "refused",
+    "proofs/false/effects-ambient/file-read.cinch": "refused"
+   }
+  },
+  "effects/foreign-listed": {
+   "claim": "parquet/read, write and the nine modules they are made of reach no C symbol, by a foreign import or from a prim; what the standard library calls is the compiler's",
+   "entry": "pqwrite.cinch",
+   "surface": [
+    "parquet/read.cinch",
+    "parquet/write.cinch",
+    "parquet/alp.cinch",
+    "parquet/assemble.cinch",
+    "parquet/bytes.cinch",
+    "parquet/codec.cinch",
+    "parquet/column.cinch",
+    "parquet/meta.cinch",
+    "parquet/rle.cinch",
+    "parquet/schema.cinch",
+    "parquet/thrift.cinch"
+   ],
+   "foreign": [],
+   "trusts": null,
+   "outcome": "proved",
+   "reasons": [],
+   "files": {
+    "parquet/alp.cinch": "11760f9cb5f6410837e5c1759afa708231c3d34e",
+    "parquet/assemble.cinch": "180dcebf124e4d13c3a80da3882cb8b072ef8429",
+    "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
+    "parquet/codec.cinch": "2f008cc9d8a7282bab33fc2f6bc09b5248def64d",
+    "parquet/column.cinch": "9a9ff5fa247ad4004b047f8c0ceaa9aa9eaee9f5",
+    "parquet/load.cinch": "226e992c01c021aea4f70eaa56b6122e1a0b0ef0",
+    "parquet/meta.cinch": "4219ccc3ef17c6aca3f6fec89923737786865af8",
+    "parquet/read.cinch": "54f5a5141b2d0e24c3e57504380ff787fff572f8",
+    "parquet/rle.cinch": "dad1bc6c59a8064eaf4e4a00121ef6ad429476cf",
+    "parquet/schema.cinch": "e66b21bf34927337ab495ab90b1050b5139cc278",
+    "parquet/thrift.cinch": "1053564ba94593cb92550625471c79e99dca3926",
+    "parquet/write.cinch": "6f37cc6ad3bf57d869a5d12e48a683ed3d1cf382",
+    "pqwrite.cinch": "30c77b4b1bf8538358059c73391199ea8e0b8bf5",
+    "proofs/false/effects-foreign/libc-import.cinch": "c64b9abe317d02e3e50ebbc4714c23c66cb14ce2",
+    "proofs/false/effects-foreign/libc-import/bytes.cinch": "828530fb5af707531fa0dadf6482c466bba7e167",
+    "proofs/false/effects-foreign/libc-uses.cinch": "52cf9db006525eda857a0f542e1807c25911ebb9",
+    "proofs/false/effects-foreign/libc-uses/bytes.cinch": "57858b8227957bd94ed7e8d1a663b931d3c0ca96"
+   },
+   "false": {
+    "proofs/false/effects-foreign/libc-import.cinch": "refused",
+    "proofs/false/effects-foreign/libc-uses.cinch": "refused"
+   }
+  },
+  "parser/bounds": {
+   "claim": "every byte the metadata parser reads or copies is in bounds, for any footer and any page header: each access in parquet/thrift, parquet/meta and parquet/bytes carries its bound as a data/bytes precondition, discharged by the check at its site",
+   "check": "proofs/metadata-check.cinch",
    "built": true,
    "obligations": null,
    "files": {
-    "parquet/alp.cinch": "281bd568a5e2bc64aef81ed51da85446a43fa450",
-    "proofs/alp-check.cinch": "07bff8160c5088e99eb1f99b6757063c4c8316d4",
-    "proofs/false/alp-matches-reference/bit-bytes-tight.cinch": "a2f707c8049c1e5c92fdaaf02ec5723c131f74fe",
-    "proofs/false/alp-matches-reference/frame32-no-wrap.cinch": "2ad7a955af37ef7776008e90930341afeefcbdb8",
-    "proofs/false/alp-matches-reference/frame64-twice.cinch": "b2fb1fd9ec4f0f2221ac06f23babbc1a09e54cad"
+    "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
+    "parquet/meta.cinch": "4219ccc3ef17c6aca3f6fec89923737786865af8",
+    "parquet/thrift.cinch": "1053564ba94593cb92550625471c79e99dca3926",
+    "proofs/false/metadata-bounds/binary-copy.cinch": "b8a8122256302f778c38f12409f50e825709c93b",
+    "proofs/false/metadata-bounds/byte-at-end.cinch": "a41d1394684011b890012c423ac504e03ebe9bf5",
+    "proofs/metadata-check.cinch": "af6eb7a49e577414f17842ba77a876b5b41aa2b2"
    },
    "false": {
-    "proofs/false/alp-matches-reference/bit-bytes-tight.cinch": "refused",
-    "proofs/false/alp-matches-reference/frame32-no-wrap.cinch": "refused",
-    "proofs/false/alp-matches-reference/frame64-twice.cinch": "refused"
-   }
+    "proofs/false/metadata-bounds/binary-copy.cinch": "refused",
+    "proofs/false/metadata-bounds/byte-at-end.cinch": "refused"
+   },
+   "assumed": []
+  },
+  "parser/no-fault": {
+   "claim": "no footer and no page header reaches a trap in the metadata parser: every conversion to Nat carries its 0 <= x evidence, every Nat subtraction its own, nothing divides, and every shift is a total wrapping form; running out of memory or stack is outside the claim (kernel/bounded-output says what limits memory)",
+   "check": "proofs/metadata-check.cinch",
+   "built": true,
+   "obligations": null,
+   "files": {
+    "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
+    "parquet/meta.cinch": "4219ccc3ef17c6aca3f6fec89923737786865af8",
+    "parquet/thrift.cinch": "1053564ba94593cb92550625471c79e99dca3926",
+    "proofs/false/metadata-no-fault/depth-left.cinch": "9c5acf8c049f08c9e70a3009f6e83bd961c66358",
+    "proofs/false/metadata-no-fault/negative-length.cinch": "e6609059853e408089a4796ca61ad617298d3e94",
+    "proofs/metadata-check.cinch": "af6eb7a49e577414f17842ba77a876b5b41aa2b2"
+   },
+   "false": {
+    "proofs/false/metadata-no-fault/depth-left.cinch": "refused",
+    "proofs/false/metadata-no-fault/negative-length.cinch": "refused"
+   },
+   "assumed": []
+  },
+  "kernel/bounds": {
+   "claim": "every byte the page decoders read or write is in bounds, whatever counts, widths and offsets the page carries: each access in parquet/rle, parquet/alp, parquet/codec, parquet/column and parquet/bytes carries its bound as a data/bytes precondition, discharged by the check at its site; outside the claim are parquet/assemble, which builds the Arrow arrays, and the standard library's snappy, gzip, zstd and lz4. It says nothing of the values: a store out of bounds is skipped, not reported",
+   "check": "proofs/pages-check.cinch",
+   "built": true,
+   "obligations": null,
+   "files": {
+    "parquet/alp.cinch": "11760f9cb5f6410837e5c1759afa708231c3d34e",
+    "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
+    "parquet/codec.cinch": "2f008cc9d8a7282bab33fc2f6bc09b5248def64d",
+    "parquet/column.cinch": "9a9ff5fa247ad4004b047f8c0ceaa9aa9eaee9f5",
+    "parquet/rle.cinch": "dad1bc6c59a8064eaf4e4a00121ef6ad429476cf",
+    "proofs/false/pages-bounds/alp-store.cinch": "daaf8336a1f512c055ad801a9e5e681b0a7c57bf",
+    "proofs/false/pages-bounds/dictionary-entry.cinch": "c014364f0392c7b0a71bb6adfe573b5bc0ff79d8",
+    "proofs/false/pages-bounds/packed-word.cinch": "2be2ee4ebda493d43e339eb53c20a514ff25fff4",
+    "proofs/false/pages-bounds/slot-store.cinch": "d801c33a24657cbf23bfc4504a376ce5f5736cdd",
+    "proofs/pages-check.cinch": "9e1fe3f5c60e30633537186472d29e33e94f6b0d"
+   },
+   "false": {
+    "proofs/false/pages-bounds/alp-store.cinch": "refused",
+    "proofs/false/pages-bounds/dictionary-entry.cinch": "refused",
+    "proofs/false/pages-bounds/packed-word.cinch": "refused",
+    "proofs/false/pages-bounds/slot-store.cinch": "refused"
+   },
+   "assumed": [
+    "text/crc64.cinch:prim:text/crc64.crc64-has-clmul#4285685712243975574"
+   ]
+  },
+  "kernel/no-overflow": {
+   "claim": "in the run-length, bit-packed and DELTA_BINARY_PACKED decoders, no count or width read from the page overflows on its way to a size or a position: a count times a width is made in Nat and comes back as -1 or within the limit it is given, by its type (times-within, product-in); a size compared with the room left moves a position forward and never past its limit (past-advances, past-stays); and a run gives between 0 values and what is left, by its type (run-take)",
+   "check": "proofs/pages-check.cinch",
+   "built": true,
+   "obligations": null,
+   "files": {
+    "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
+    "parquet/rle.cinch": "dad1bc6c59a8064eaf4e4a00121ef6ad429476cf",
+    "proofs/false/runs-no-overflow/past-unchecked.cinch": "3a6fe421b9d2f9ddd2538fedb63656b11fd7701c",
+    "proofs/false/runs-no-overflow/product-unbounded.cinch": "b4dcca3a263bd984b5fe8e5dda815b12a8319595",
+    "proofs/false/runs-no-overflow/run-negative.cinch": "b7045cf41a3fd74494783adfdecf9619f13265a9",
+    "proofs/pages-check.cinch": "9e1fe3f5c60e30633537186472d29e33e94f6b0d"
+   },
+   "false": {
+    "proofs/false/runs-no-overflow/past-unchecked.cinch": "refused",
+    "proofs/false/runs-no-overflow/product-unbounded.cinch": "refused",
+    "proofs/false/runs-no-overflow/run-negative.cinch": "refused"
+   },
+   "assumed": [
+    "text/crc64.cinch:prim:text/crc64.crc64-has-clmul#4285685712243975574"
+   ]
+  },
+  "kernel/bounded-output": {
+   "claim": "no buffer made for a page's values is longer than the limit the caller gives read-parquet-limit (2147483647 bytes for read-parquet): each is made by parquet/bytes' fresh, whose size is within that limit by its type (alloc-size). Output is not bounded by the input's size, since run-length coding lets a few bytes hold any number of values; the limit is of each buffer, not of their sum",
+   "check": "proofs/pages-check.cinch",
+   "built": true,
+   "obligations": null,
+   "files": {
+    "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
+    "parquet/column.cinch": "9a9ff5fa247ad4004b047f8c0ceaa9aa9eaee9f5",
+    "proofs/false/pages-output/limit-dropped.cinch": "56ae592eb57f8942d09ce28abe39ca8050c290e3",
+    "proofs/pages-check.cinch": "9e1fe3f5c60e30633537186472d29e33e94f6b0d"
+   },
+   "false": {
+    "proofs/false/pages-output/limit-dropped.cinch": "refused"
+   },
+   "assumed": [
+    "text/crc64.cinch:prim:text/crc64.crc64-has-clmul#4285685712243975574"
+   ]
+  },
+  "kernel/matches-reference": {
+   "claim": "the arithmetic of one value in the page decoders is the format's. Bit-packed: bit j of a value of up to 56 bits is the bit of the word the format puts it in, and the bits beside the value are cleared. Run-length: every slot of a filled word holds the value. DELTA_BINARY_PACKED: zigzag, and the difference over the block's least, give back every 32-bit and 64-bit integer however the encoder's arithmetic wraps. Dictionary: an index below the entry count names a whole 32-bit or 64-bit entry, for up to 2^29 - 1 or 2^28 - 1 entries. BYTE_STREAM_SPLIT: byte b of a 32-bit value lies in stream b and no other, for up to 2^29 - 1 values. The default limit implies those counts; a larger one given to read-parquet-limit does not. ALP: integer step inverts the specification's encoder (AlpEncoding.md, PackedValues): for every 32-bit integer (FLOAT) and every 64-bit integer (DOUBLE), adding the frame to the stored difference gives the integer back, whatever the frame; and packed values take the least whole number of bytes that holds them",
+   "check": "proofs/values-check.cinch",
+   "built": true,
+   "obligations": null,
+   "files": {
+    "parquet/alp.cinch": "11760f9cb5f6410837e5c1759afa708231c3d34e",
+    "parquet/column.cinch": "9a9ff5fa247ad4004b047f8c0ceaa9aa9eaee9f5",
+    "parquet/rle.cinch": "dad1bc6c59a8064eaf4e4a00121ef6ad429476cf",
+    "proofs/false/values-match/bit-bytes-tight.cinch": "950e027c46098f1689045b1b3d255bb4bb150338",
+    "proofs/false/values-match/delta32-unsigned.cinch": "4ac2ec1ddf67d32a47d1a0b59ffaaa675eb73d5b",
+    "proofs/false/values-match/entry-at-count.cinch": "2f2ab73547f64a0233721a5ba7fe582b4a8735bc",
+    "proofs/false/values-match/field-shift-wide.cinch": "749d9974ddb33148ba67df2a2e4af255f9278366",
+    "proofs/false/values-match/frame32-no-wrap.cinch": "ced074ac87c914eb3a0cdb2313394f9bade7cc96",
+    "proofs/false/values-match/frame64-twice.cinch": "81f317171b1415ac3a0042a0d653eb3bf46188ed",
+    "proofs/false/values-match/run-byte-unmasked.cinch": "37b55fa8f37191534cfa52fd38c0385b4a058b29",
+    "proofs/false/values-match/split-at-count.cinch": "bcf60bcfbff52359c165f483281787a14af38d1c",
+    "proofs/false/values-match/zigzag-unsigned.cinch": "f16aa0b70b590d4b5e77344410ee56a825df387c",
+    "proofs/values-check.cinch": "41b68d79aac6d4dbc7323681d45ed5b9e43f75a0"
+   },
+   "false": {
+    "proofs/false/values-match/bit-bytes-tight.cinch": "refused",
+    "proofs/false/values-match/delta32-unsigned.cinch": "refused",
+    "proofs/false/values-match/entry-at-count.cinch": "refused",
+    "proofs/false/values-match/field-shift-wide.cinch": "refused",
+    "proofs/false/values-match/frame32-no-wrap.cinch": "refused",
+    "proofs/false/values-match/frame64-twice.cinch": "refused",
+    "proofs/false/values-match/run-byte-unmasked.cinch": "refused",
+    "proofs/false/values-match/split-at-count.cinch": "refused",
+    "proofs/false/values-match/zigzag-unsigned.cinch": "refused"
+   },
+   "assumed": [
+    "text/crc64.cinch:prim:text/crc64.crc64-has-clmul#4285685712243975574"
+   ]
   }
  }
 }

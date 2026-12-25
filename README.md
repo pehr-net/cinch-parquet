@@ -18,7 +18,7 @@ projects, or the Cinch project. Where this reader and the format disagree, the b
 | --- | --- | --- |
 | Footer: Thrift compact protocol, `FileMetaData`, schema, row groups, column chunks, key-value metadata | Written | Every parquet-testing file whose footer is not encrypted |
 | Pages: data v1 and v2, dictionary, page index skipped; v2's uncompressed levels and `is_compressed` | Written | conformance |
-| Values: PLAIN, PLAIN_DICTIONARY and RLE_DICTIONARY, RLE (booleans), DELTA_BINARY_PACKED, DELTA_LENGTH_BYTE_ARRAY, DELTA_BYTE_ARRAY (byte arrays and fixed-length), BYTE_STREAM_SPLIT, ALP | Written | conformance; ALP's integer step also by proof (below) |
+| Values: PLAIN, PLAIN_DICTIONARY and RLE_DICTIONARY, RLE (booleans), DELTA_BINARY_PACKED, DELTA_LENGTH_BYTE_ARRAY, DELTA_BYTE_ARRAY (byte arrays and fixed-length), BYTE_STREAM_SPLIT, ALP | Written | conformance; one value's arithmetic also by proof ("Proofs") |
 | Levels: RLE/bit-packed hybrid, up to the width the format allows | Written | conformance |
 | Codecs: Snappy, gzip, Zstandard, LZ4 raw, LZ4 in Hadoop's framing (and the older files that put a raw block or a frame there), through `Text.Snappy`, `Text.Gzip`, `Text.Zstd`, `Text.Lz4` | Written | conformance |
 | Arrow types as pyarrow gives them: logical and converted types, INT96 timestamps, decimals of 128 and 256 bits, FLOAT16, UUID and other fixed-length binaries, `null` | Written | conformance (types compared as text) |
@@ -49,15 +49,9 @@ overflow), and two this reader reads that both references refuse as invalid:
 `int32_with_uuid_logical_type` (a UUID annotation on INT32). Whether a reader should refuse
 those or read the physical values is not yet settled here; this one reads the physical values.
 
-**ALP is also compared bit for bit, and partly proved.** `alp_extended` stores each ALP column
-beside the same values in PLAIN, and `bitcheck` finds all 40 of its FLOAT and DOUBLE column
-chunks equal bit for bit, NaN payloads, infinities, negative zeros and subnormals included.
-`run.py prove` has Stage 3 prove the integer half of the decoder (`proofs/values-check.cinch`):
-adding a vector's frame to a stored difference gives back the integer the specification's
-encoder started from, for every 32-bit and 64-bit integer and every frame, and packed values
-take the least whole number of bytes that holds them. Three false versions of those statements
-are refused. Tested and not proved: the bit unpacking, the two floating-point multiplications,
-and the exceptions.
+**ALP is also compared bit for bit.** `alp_extended` stores each ALP column beside the same
+values in PLAIN, and `bitcheck` finds all 40 of its FLOAT and DOUBLE column chunks equal bit for
+bit, NaN payloads, infinities, negative zeros and subnormals included.
 
 **The writer: all 212 files written read back the same in pyarrow.** `conformance/write.py`
 (part of `--conformance`) reads each of the 76 files above with this reader (the two
@@ -72,9 +66,44 @@ float by its bits (every NaN alike; the ALP columns' NaNs by their bits too, thr
 `bitcheck`), a decimal by its two's complement; the schema by field names, Arrow types
 and nullability as pyarrow prints them (map fields by key and item types). Untested: files
 written by other writers beyond those in parquet-testing, very large files (the reader holds
-the file and the table in memory), and malformed input beyond what parquet-testing holds
-(every read is bounds-checked, and a malformed page is an error, never a crash; this is
-checked by construction, not fuzzed).
+the file and the table in memory), and malformed input beyond the next section's.
+
+## Malformed files and limits
+
+A page's counts and widths are claims, checked before anything is made or moved by them. A file
+that fails a check is refused with an error naming the column, never read as other values.
+
+- **26 crafted files are refused, each for its own reason** (`conformance/malformed.py`): a
+  count, width or length changed in a well-formed file, which is read beside it. They claim run
+  sizes that overflow, up to 2^61 values, levels above their maximum, columns of unequal length,
+  a schema nested 100,000 deep, and buffers of 200 MB and 2 GB from about 100 bytes. The reader's
+  peak heap, by the runtime's own count, stays within 256 KiB and 128 bytes for each byte of the
+  file; the false buffer sizes cost at most 141 KB (Stage 3 at plain Cinch `dd48b4847`, cinchb,
+  2026-12-24). This is a list of cases, not fuzzing.
+- **A buffer for a page's values is at most 2,147,483,647 bytes** with `read-parquet`;
+  `read-parquet-limit` takes the limit. It holds for each buffer, not for their sum. A column
+  chunk is given 8 bytes a value, or its width where that is more, so at the default limit a chunk
+  of more than about 268 million values is refused.
+- **Groups nest at most 64 deep.**
+
+What pyarrow and the Rust crate do with the same files is in the conformance report and is not
+judged.
+
+## Proofs
+
+`run.py prove` has Stage 3 check nine claims, and refuse at least one false version of each
+([proofs/result.json](proofs/result.json): plain Cinch `dd48b4847`, cinchb, 2026-12-24). The
+exact wording, with what is left out, is in `port.json` under `proofs`; what they rest on is under
+`environment`.
+
+| Claim | State | In short |
+| --- | --- | --- |
+| `parser/bounds`, `parser/no-fault` | Proved | No footer or page header makes the metadata parser read out of bounds or trap |
+| `kernel/bounds` | Proved | No page makes the decoders read or write out of bounds; the Arrow assembly and the standard library's codecs are outside it |
+| `kernel/no-overflow` | Partly proved | No count or width overflows on its way to a size or position in the run-length, bit-packed and delta decoders; that each decoder asks first is tested |
+| `kernel/bounded-output` | Partly proved | A buffer made by the reader's own allocator is within the limit; that every buffer is made there is not proved |
+| `kernel/matches-reference` | Partly proved | One value's arithmetic is the format's in each encoding, ALP's integer step included; the loops around it are tested by conformance |
+| `effects/pure-core`, `effects/capability-only`, `effects/foreign-listed` | Checked from the source | The reader and writer do no I/O and reach no C symbol, apart from the prims of cinch-arrow's `arrow/buf` and one import, which the claims name and trust |
 
 ## Speed
 
@@ -167,6 +196,8 @@ table shape: what it tells is where the time goes, not how other files will fare
 - **The compiler of record is Stage 3** at upstream with cinch-patch-series' patches, driven by
   cinch-bindings' `cinch-project`, the `$CINCH_STAGE3` and `$CINCH_PROJECT` the runner gives. The
   figures that count are its.
+- **On plain Cinch, without our patches, the reader builds with cinch-arrow's `prover/plain`
+  branch** (`7376afb`); its main needs the patches.
 - **cinch-arrow is used, never edited or copied.** Its Cinch modules are shipped by path
   from `../cinch-arrow` as they stand. A change this reader needs there goes to the session
   working in cinch-arrow, as a note.
@@ -227,7 +258,8 @@ tree's children (a5). Both were rewritten (a helper function; a `Nat` depth thro
 | `pqread.cinch`, `conformance/run.py` | The conformance reader, and the run that compares it with pyarrow |
 | `pqwrite.cinch`, `conformance/write.py` | The writer's probe (read a file, write it back), and the run that has pyarrow read what it wrote |
 | `bitcheck.cinch` | Compares a file's FLOAT and DOUBLE columns with the first of their type, bit for bit (part of the `conformance` step) |
-| `proofs/` | `values-check.cinch`, the program whose Stage 3 build discharges the ALP claim; `false/`, wrong versions of it that must be refused; `result.json`, the last `prove` run |
+| `proofs/` | `metadata-check`, `pages-check` and `values-check`, the programs whose Stage 3 builds discharge the claims; `false/`, wrong versions that must be refused; `result.json`, the last `prove` run |
+| `conformance/malformed.py`, `tests/malformed.cinch` | The crafted files, and crafted pages given to the decoders directly |
 | `profile.cinch` | Reads a file `K` times and nothing else, for a profiler (the `profile` step) |
 | `compare.cinch`, `bench/` | The bench: `pages` (decompression alone), `routes` (the crate and pyarrow as the routes call them), `make.py` (the files), `compare.py` (medians and the record), `record.py` (private-runner's portbench copy) |
 | `competitors/` | The plain Rust around the `parquet` crate that the routes' bridge builds in, and `pq2ipc`, the crate as conformance's second judge; built on the VM only |
