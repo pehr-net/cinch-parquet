@@ -10,7 +10,8 @@ read as pyarrow does, and the same file with one field changed, which pqread mus
 the case's reason. The first shows that the refusal is of the changed field. What pyarrow and
 the Rust `parquet` crate do with the changed file is reported beside it, and never judged. The
 files of PASSED_OVER carry an annotation a reader should pass over, and must read as their
-well-formed twins do; those of AS_PYARROW must read as pyarrow reads them. With
+well-formed twins do. Where pyarrow refuses a valid file, STATED has the reading, worked out from
+the specification by hand: those of LISTS, and one twin. With
 --observe nothing is judged: the report says what a pqread does with each file.
 
 Every program reads under a limit of time and memory, since a changed count can ask for either,
@@ -376,10 +377,18 @@ PASSED_OVER = [
     ('unknown-logical', 'a logical type this column cannot have, UUID, beside the converted type DATE', annotated(INT32), annotated(INT32, logical={14: {}}, converted=6)),
 ]
 # LogicalTypes.md's third backward-compatibility rule for lists, under the names writers give the group.
-AS_PYARROW = [
+LISTS = [
     ('list-of-repeated', 'a LIST whose repeated group `element` holds one repeated field', repeated_twice('element')),
     ('list-of-array', 'the same, the group named `array`', repeated_twice('array')),
 ]
+# What a file reads as where pyarrow 23 refuses it. -5 in 17 bytes, one more than pyarrow takes, is
+# the `fb` and fifteen `ff` of Arrow's 16, low byte first. The third rule makes the repeated group
+# itself the element, required, and the repeated field in it a list of its own.
+STATED = {
+    'decimal-value': 'field x: decimal128(38, 0) not null rows 1 column x "dfb' + 'ff' * 15 + '"',
+    **{name: f'field g: list<{group}: struct<x: list<x: int32 not null> not null> not null> not null '
+             'rows 1 column g [{"x": [7, 8, 9]}]' for name, group in (('list-of-repeated', 'element'), ('list-of-array', 'array'))},
+}
 # Valid files, refused for this reader's own limit: the references are not asked to hold them.
 OURS_ONLY = {'byte-array-offsets', 'wide-nulls'}
 
@@ -414,6 +423,11 @@ def runner():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def plain(text):
+    """A reading on one line, as STATED has it."""
+    return ' '.join(text.split())
 
 
 def reading(who, path, pq2ipc):
@@ -453,9 +467,13 @@ def main():
             twin_used, twin_over = heap(twin, good)
             if over or twin_over:
                 faults.append('more heap than the file justifies')
-            twin_ref = ref('pyarrow', ok_file)
-            if twin[0] != 0 or twin[2] != twin_ref[2]:
-                faults.append(f'well-formed file: ours {twin[1]!r}, pyarrow {twin_ref[1]!r}')
+            if name in STATED:
+                right, wanted = plain(twin[2]) == STATED[name], STATED[name]
+            else:
+                _, wanted, whole, _ = ref('pyarrow', ok_file)
+                right = twin[2] == whole
+            if twin[0] != 0 or not right:
+                faults.append(f'well-formed file: ours {twin[1]!r}, wanted {wanted!r}')
             if code != 2 or reason not in text:
                 faults.append(f'not refused for {reason!r}')
             rows.append(f'{"FAILED" if faults else "refused"} {name}: {changed}\n  ours: {said}\n  {used}\n  well-formed: {twin_used}'
@@ -470,29 +488,33 @@ def main():
         return rows, bool(faults)
 
     def same(case):
-        """The lines of a file that must read as `good` does, or as pyarrow reads it where `good` is None."""
+        """The lines of a file that must read as `good` does, or as STATED says where `good` is None."""
         name, what, good, crafted = case
         ours, twin = where / f'{name}.parquet', where / f'{name}.good.parquet'
         ours.write_bytes(crafted)
         ran = run([pqread, str(ours)])
         if good is None:
-            wanted = run([sys.executable, '-I', __file__, '--read', 'pyarrow', str(ours), pq2ipc])
+            wanted = STATED[name]
+            failed = ran[0] != 0 or plain(ran[2]) != wanted
+            others = [(who, run([sys.executable, '-I', __file__, '--read', who, str(ours), pq2ipc])) for who in ('pyarrow', 'parquet-rs')]
         else:
             twin.write_bytes(good)
-            wanted = run([pqread, str(twin)])
-        failed = ran[0] != 0 or wanted[0] != 0 or ran[2] != wanted[2]
+            code, wanted, whole, _ = run([pqread, str(twin)])
+            failed = ran[0] != 0 or code != 0 or ran[2] != whole
+            others = []
         return [f'{"FAILED" if failed else "read"} {name}: {what}\n  ours: {ran[1]}'
-                + (f'\n  wanted: {wanted[1]}' if failed else '')], failed
+                + (f'\n  wanted: {wanted}' if failed else '')
+                + ''.join(f'\n  {who} {"read it" if r[0] == 0 else "refused"}: {r[1]}' for who, r in others)], failed
 
-    alike = [] if observe else PASSED_OVER + [(name, what, None, file) for name, what, file in AS_PYARROW]
+    alike = [] if observe else PASSED_OVER + [(name, what, None, file) for name, what, file in LISTS]
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         done, read = list(pool.map(one, CASES)), list(pool.map(same, alike))
     rows, bad = [line for lines, _ in done for line in lines], sum(failed for _, failed in done)
     if not observe:
-        rows.append(f'{len(CASES) - bad} of {len(CASES)} malformed files refused with their reason, their well-formed twins read as pyarrow reads them')
+        rows.append(f'{len(CASES) - bad} of {len(CASES)} malformed files refused with their reason, their well-formed twins read as pyarrow or the specification has them')
         rows += [line for lines, _ in read for line in lines]
         misread = sum(failed for _, failed in read)
-        rows.append(f'{len(alike) - misread} of {len(alike)} files read as the specification says: {len(PASSED_OVER)} annotations passed over, {len(AS_PYARROW)} lists')
+        rows.append(f'{len(alike) - misread} of {len(alike)} files read as the specification says: {len(PASSED_OVER)} annotations passed over, {len(LISTS)} lists')
         bad += misread
     text = '\n'.join(rows) + '\n'
     (report / ('malformed-before.txt' if observe else 'malformed-files.txt')).write_text(text)

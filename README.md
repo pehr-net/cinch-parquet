@@ -17,7 +17,8 @@ projects, or the Cinch project. Where this reader and the format disagree, the b
 ## What works
 
 The results in this README are of builds before the changes `docs/specification.md` lists as a1 to
-a10. The changed modules have not been built, tested or proved yet.
+a10. With those changes the reader builds and refuses the crafted files, but
+the corpus has not been read again and the proofs have not been checked again.
 
 | Part | State | How it is checked |
 | --- | --- | --- |

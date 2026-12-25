@@ -31,13 +31,15 @@ is named.
 | Compression | Snappy, gzip with any number of members, Zstandard and LZ4_RAW, each without framing; a page comes to exactly its stated size | `codec` |
 | Annotations | One not known, or on another physical type than its own, is passed over with the converted type beside it (seven files, `PASSED_OVER`); a converted type counts only where there is no logical type | `schema` |
 | Decimals | Precision 1 or more and within the physical type, scale from 0 to the precision, else an error (`decimal-precision` and four more); big-endian in byte arrays | `schema`, `assemble` |
-| Lists and maps | The five compatibility rules for lists (`AS_PYARROW` has the third), names not enforced, `MAP_KEY_VALUE` as `MAP` | `schema` |
+| Lists and maps | The five compatibility rules for lists (`LISTS` has the third, which pyarrow 23 refuses), names not enforced, `MAP_KEY_VALUE` as `MAP` | `schema` |
 | UNKNOWN | Always null: a value in such a column is an error (`null-column-value`) | `assemble` |
 | Writer | Version 1, metadata in the footer only, converted types beside logical ones, local timestamps included, `file_offset` 0, `total_byte_size` before compression (`footer_faults` in `conformance/write.py`) | `write` |
 
 ## Rules broken until this reading, now fixed
 
-Each fix has a test beside it. The fixed reader builds; the tests have not been run yet.
+Each fix has a test beside it. They have run once, on Cinch `dd48b4847` without the
+patch series: every fix held. Three of the tests wanted pyarrow's reading of a valid file it refuses, and
+now state the reading themselves; they have not been run since.
 
 - **a1.** A repeated run's value was kept whole, so a definition level of 3 passed where the most is 1
   and the row read as a value of 0 that is not in the file. A run of such a value now does not decode.
