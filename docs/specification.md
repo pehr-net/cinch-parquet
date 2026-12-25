@@ -75,8 +75,7 @@ These are rules for writers that this reader does not hold a file to.
 - **b5.** Bytes left over after a page's values, or after a chunk's last page, are not looked at, nor
   is a v2 page's count of nulls and rows, whether a v2 page starts a row, or the file's row count.
 - **b6.** `path_in_schema` is not compared with the schema, whose order alone places a chunk.
-- **b7.** Bytes annotated as text are not checked to be UTF-8, and a field name that is not UTF-8
-  reads as empty.
+- **b7.** A field name that is not UTF-8 reads as empty.
 - **b8.** An integer larger than its annotation keeps its low bits, which the specification leaves open.
 - **b9.** An element with both a physical type and children reads as a group. A map's keys are stated
   as never null even where the file calls them optional. Duplicate keys are kept.

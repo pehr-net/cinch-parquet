@@ -40,7 +40,7 @@ SOME = 25_000_000    # and one of 200 MB, which a machine would grant without a 
 M64 = (1 << 64) - 1
 STACK = '2M'   # a Rust thread's, on which a call from Rust runs the reader
 INT32, INT64, DOUBLE, BYTES_, FIXED = 1, 2, 5, 6, 7
-LIST, ENUM, DECIMAL, DATE, TIME, TIMESTAMP, INTEGER, UNKNOWN = 3, 4, 5, 6, 7, 8, 10, 11   # LogicalType's fields
+STRING, LIST, ENUM, DECIMAL, DATE, TIME, TIMESTAMP, INTEGER, UNKNOWN = 1, 3, 4, 5, 6, 7, 8, 10, 11   # LogicalType's fields
 MILLIS, MICROS, NANOS = 1, 2, 3   # TimeUnit's
 SNAPPY = 1
 PLAIN, DELTA, DELTA_LENGTH, DICTIONARY, SPLIT = 0, 5, 6, 8, 9
@@ -307,6 +307,12 @@ def lengths(stated):
     return parquet([column('x', BYTES_, page(body, 3, DELTA_LENGTH), 3)], 3)
 
 
+def texts(*held):
+    """The byte arrays `held`, by PLAIN, in a column annotated as text both ways."""
+    return parquet([column('x', BYTES_, page(b''.join(le([len(v)], 4) + v for v in held), len(held), PLAIN), len(held),
+                           logical={STRING: {}}, converted=0)], len(held))
+
+
 def doubles(n):
     return parquet([column('x', DOUBLE, page(le([0], 8) if n == 1 else b'', n, PLAIN), n)], n)
 
@@ -435,6 +441,11 @@ CASES = [
      digits(INT32, 4, 4, le([5], 4)), digits(INT32, 4, 5, le([5], 4))),
     ('decimal-value', 'a 17-byte value past 2^127', "decimal value past its Arrow type's width",
      digits(FIXED, 38, 0, b'\xff' * 16 + b'\xfb', 17), digits(FIXED, 38, 0, b'\1' + bytes(16), 17)),
+    ('text-byte', 'a byte that starts no character', 'text is not valid UTF-8', texts(b'gr\xc3\xbcn'), texts(b'gr\xffn')),
+    ('text-surrogate', 'half of a surrogate pair', 'text is not valid UTF-8', texts(b'\xed\x9f\xbf'), texts(b'\xed\xa0\x80')),
+    ('text-split', 'a character cut between two values', 'text is not valid UTF-8',
+     texts(b'gr\xc3\xbc', b'n'), texts(b'gr\xc3', b'\xbcn')),
+    ('text-last', 'a last value cut inside its character', 'text is not valid UTF-8', texts(b'n', b'gr\xc3\xbc'), texts(b'n', b'gr\xc3')),
     ('null-column-value', 'eight values in a column annotated UNKNOWN', 'a value in a column annotated as always null',
      flags(varint(8 << 1) + b'\0', 0, logical={UNKNOWN: {}}), flags(varint(8 << 1) + b'\1', 8, logical={UNKNOWN: {}})),
     ('other-file', 'a column chunk whose file_path names another file', 'column chunk stored in another file',
