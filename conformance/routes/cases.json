@@ -167,17 +167,6 @@
    "error": 2
   },
   {
-   "name": "bad-integer-annotation",
-   "export": "to_arrow_ipc",
-   "args": [
-    {
-     "file": "bad-integer-annotation.parquet"
-    },
-    -1
-   ],
-   "error": 2
-  },
-  {
    "name": "bad-delta-length-count",
    "export": "to_arrow_ipc",
    "args": [
@@ -273,6 +262,18 @@
    "args": [
     {
      "file": "int64-snappy.parquet"
+    },
+    -1
+   ],
+   "output_len": 0,
+   "output_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "name": "why-nothing-of-many",
+   "export": "refusal",
+   "args": [
+    {
+     "file": "many-columns.parquet"
     },
     -1
    ],

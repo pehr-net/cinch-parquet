@@ -16,11 +16,11 @@
 
 import arrow/array (ArrowArray, Batch, Table)
 import data/bytes as bytes
-import data/list (map)
 import data/string as string
 import parquet/assemble (assemble-column, leaf-nodes)
 import parquet/bytes (le32-at)
 import parquet/column (Leaf, read-chunk)
+import parquet/lists (map-loop)
 import parquet/meta (ColMeta, file-meta, FileMeta, RowGroup)
 import parquet/schema (arrow-field, schema-fault, schema-tree, SCons, SEnd, SNode, SNodes, snodes-list)
 
@@ -134,4 +134,4 @@ read-within lim file = case parse-file file of
   Err e -> Err e
   Ok p -> case batches (backed lim file p.pmeta.row-groups) file p p.pmeta.row-groups Nil of
     Err e -> Err e
-    Ok bs -> Ok (Table { schema = map arrow-field (snodes-list p.proot.kids), metadata = Nil, batches = bs })
+    Ok bs -> Ok (Table { schema = map-loop arrow-field (snodes-list p.proot.kids), metadata = Nil, batches = bs })

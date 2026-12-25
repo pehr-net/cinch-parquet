@@ -21,9 +21,10 @@ import arrow/buf (buf-bytes, nat-of)
 import data/bytes as bytes
 import data/bytes-builder (BytesBuilder)
 import data/bytes-builder as bytes-builder
-import data/list (foldl, map)
+import data/list (foldl)
 import data/string as string
 import parquet/bytes (le16-at, le32-at, le64-at, u8-at)
+import parquet/lists (map-loop)
 import text/gzip as gzip
 import text/lz4 as lz4
 import text/snappy as snappy
@@ -348,7 +349,7 @@ write-parquet t codec =
         Ok (chunks, rgs) ->
           let rows = foldl (\acc b -> wrapping-add-i64 b.rows acc) 0 t.batches in
           let root = WStruct [(4, WBin (string/to-bytes "schema")), (5, WI32 (list-length-i64 ps 0))] in
-          let schema = Cons root (map (\fp -> case fp of
+          let schema = Cons root (map-loop (\fp -> case fp of
                 (f, p) -> element f p) ps) in
           let footer = struct-bytes [(1, WI32 1), (2, WList 12 schema), (3, WI64 rows), (4, WList 12 rgs),
                                      (6, WBin (string/to-bytes "cinch-parquet"))] in
