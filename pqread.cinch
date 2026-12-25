@@ -21,7 +21,7 @@ import arrow/buf (Buf, buf-bytes, nat-of)
 import data/bytes as bytes
 import data/bytes-builder (BytesBuilder)
 import data/bytes-builder as bytes-builder
-import data/list (foldr, map)
+import data/list (foldl, map)
 import data/string as string
 import effect/process as process
 import parquet/load (slurp)
@@ -40,7 +40,7 @@ unit-text u = case u of
   Nano -> "ns"
 
 cat: List String -> String
-cat xs = foldr string/concat "" xs
+cat xs = string/concat-all xs
 
 type-text: Nat -> ArrowType -> String
 type-text d t =
@@ -74,11 +74,7 @@ field-text: Nat -> Field -> String
 field-text d f = cat [f.name, ": ", type-text d f.atype, if f.nullable then "" else " not null"]
 
 fields-text: Nat -> List Field -> String
-fields-text d fs = case fs of
-  Nil -> ""
-  Cons f rest -> case rest of
-    Nil -> field-text d f
-    Cons _ _ -> cat [field-text d f, ", ", fields-text d rest]
+fields-text d fs = string/join (map (\f -> field-text d f) fs) ", "
 
 -- Values ---------------------------------------------------------------------
 
@@ -192,7 +188,7 @@ columns bb t fs col = case fs of
 dump: Table -> Bytes
 dump t =
   let head = cat (map (\f -> cat ["field ", field-text 64 f, "\n"]) t.schema) in
-  let total = foldr (\b acc -> wrapping-add-i64 b.rows acc) 0 t.batches in
+  let total = foldl (\acc b -> wrapping-add-i64 b.rows acc) 0 t.batches in
   bytes-builder/finish (columns (push-str (bytes-builder/with-capacity 4096) (cat [head, "rows ", string/from-i64 total, "\n"])) t t.schema 0)
 
 main: [IO] Int

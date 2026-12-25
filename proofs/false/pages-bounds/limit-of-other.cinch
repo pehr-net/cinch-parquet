@@ -1,0 +1,20 @@
+-- | False bounds: a loop of parquet/column's shape, its limits passed in, where the store is
+-- tested against the limit of the buffer it reads from.
+import data/bytes as bytes
+import parquet/bytes (last4)
+
+move-words: (out: Bytes) -> (out4: { l: I64 | l + 4 <= bytes/len-i64 out }) -> (dv: Bytes) -> (dv4: { l: I64 | l + 4 <= bytes/len-i64 dv }) -> I64 -> Nat -> Unit
+move-words out out4 dv dv4 o k =
+  if k == 0 then ()
+    else
+      let _ = if 0 <= o && o <= dv4 then bytes/store-le32-at out o (bytes/load-le32-at dv o) else () in
+      move-words out out4 dv dv4 (wrapping-add-i64 o 4) (k - 1)
+
+main: [IO] Int
+main =
+  let out = bytes/new 16 in
+  let dv = bytes/new 16 in
+  let out4 = last4 out in
+  let dv4 = last4 dv in
+  let _ = move-words out out4 dv dv4 0 4 in
+  0

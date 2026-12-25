@@ -56,8 +56,25 @@
     }
    ]
   },
+  "stage3": {
+   "help": "the test suite (tests/malformed.cinch) built by Stage 3 and run; argument: the optimisation level (2)",
+   "sandbox": "build",
+   "script": "steps/stage3.sh"
+  },
+  "crafted": {
+   "help": "the crafted files (conformance/malformed.py) and the test suite, without parquet-testing's corpus; the report into scratch/crafted/; argument: the optimisation level (2)",
+   "sandbox": "build",
+   "script": "steps/crafted.sh",
+   "bring_back": [
+    {
+     "from": "report.tar.gz",
+     "to": "scratch/crafted",
+     "as": "tar"
+    }
+   ]
+  },
   "conformance": {
-   "help": "the reader and the writer on every parquet-testing file, against pyarrow; the report into scratch/conformance/; argument: the optimisation level (2)",
+   "help": "the reader and the writer on every parquet-testing file, against pyarrow; the report into scratch/conformance/, the counts into conformance/result.json; argument: the optimisation level (2)",
    "sandbox": "build",
    "script": "steps/conformance.sh",
    "bring_back": [
@@ -65,6 +82,11 @@
      "from": "report.tar.gz",
      "to": "scratch/conformance",
      "as": "tar"
+    },
+    {
+     "from": "result.json",
+     "to": "conformance/result.json",
+     "as": "file"
     }
    ]
   },
@@ -200,6 +222,15 @@
   "trusted-base": {
    "obligation-generation": {
     "relied_on_by": "every claim"
+   },
+   "source-meaning": {
+    "relied_on_by": "every claim"
+   },
+   "termination-checker": {
+    "not_relied_on": "no claim says that the reader always returns, no proof here is about a recursive function, and no loop states a measure of its own with #[decreases]: each counts a Nat down to 0"
+   },
+   "new-buffer-is-zero": {
+    "not_relied_on": "no claim speaks of an output byte the program does not write. The slots of nulls and their bits in a bitmap are such bytes: conformance reads the bits back, and no proof covers them"
    },
    "arithmetic-checker": {
     "relied_on_by": [

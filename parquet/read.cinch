@@ -20,7 +20,7 @@ import parquet/assemble (assemble-column, leaf-nodes)
 import parquet/bytes (le32-at)
 import parquet/column (Leaf, read-chunk)
 import parquet/meta (ColMeta, file-meta, FileMeta, RowGroup)
-import parquet/schema (arrow-field, schema-tree, SCons, SEnd, SNode, SNodes, snodes-list)
+import parquet/schema (arrow-field, schema-fault, schema-tree, SCons, SEnd, SNode, SNodes, snodes-list)
 
 export read-parquet, read-parquet-limit, default-limit, read-leaves, Parsed (..), parse-file
 
@@ -34,16 +34,25 @@ parse-file file =
       None -> Err "not a Parquet file, or its footer does not decode"
       Some m -> case schema-tree m.schema of
         None -> Err "schema is not a tree"
-        Some root -> Ok (Parsed { pmeta = m, proot = root, pleaves = leaf-nodes root })
+        Some root -> case schema-fault root of
+          Some e -> Err e
+          None -> Ok (Parsed { pmeta = m, proot = root, pleaves = leaf-nodes root })
 
 -- | Every column chunk of a row group, decoded, in column order, no buffer past `lim` bytes.
 read-leaves: I64 -> Bytes -> List SNode -> List ColMeta -> List Leaf -> Result String (List Leaf)
 read-leaves lim file nodes chunks acc = case (nodes, chunks) of
   (Nil, Nil) -> Ok (reverse acc)
-  (Cons n ns, Cons cm cs) -> case read-chunk lim file cm n.el.ptype n.el.type-len n.sdef n.srep of
+  (Cons n ns, Cons cm cs) -> case own-chunk lim file n cm of
     Err e -> Err (string/concat n.el.ename (string/concat ": " e))
     Ok l -> read-leaves lim file ns cs (Cons l acc)
   _ -> Err "a row group's column chunks do not match the schema's leaves"
+
+-- | A leaf's chunk, when this file holds it and it is of the leaf's physical type.
+own-chunk: I64 -> Bytes -> SNode -> ColMeta -> Result String Leaf
+own-chunk lim file n cm =
+  if not (cm.elsewhere == "") then Err cm.elsewhere
+    else if ne-i64 cm.cptype n.el.ptype then Err "column chunk of another physical type than its schema's"
+    else read-chunk lim file cm n.el.ptype n.el.type-len n.sdef n.srep
 
 -- | The top-level fields' arrays, each of the row group's `rows`.
 columns: List Leaf -> SNodes -> I64 -> List ArrowArray -> Result String (List ArrowArray)

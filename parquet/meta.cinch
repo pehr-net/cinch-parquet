@@ -78,10 +78,11 @@ data Element = {
 
 -- | A ColumnMetaData. `codec`: 0 uncompressed, 1 Snappy, 2 gzip, 3 LZO,
 -- 4 Brotli, 5 LZ4 (Hadoop's framing), 6 Zstandard, 7 LZ4 raw. Offsets are
--- absolute in the file; `dict-offset` is -1 when absent.
+-- absolute in the file; `dict-offset` is -1 when absent. `elsewhere` says why the chunk's pages
+-- cannot be read from this file (another file holds them, or they are encrypted); empty when they can.
 data ColMeta = {
   cptype: I64, codec: I64, nvalues: I64, uncompressed: I64, compressed: I64,
-  data-offset: I64, dict-offset: I64
+  data-offset: I64, dict-offset: I64, elsewhere: String
 }
 
 data RowGroup = { rg-rows: I64, columns: List ColMeta }
@@ -91,10 +92,11 @@ data FileMeta = { schema: List Element, num-rows: I64, row-groups: List RowGroup
 -- | A PageHeader with its data or dictionary header flattened in. `ptype`:
 -- 0 data page, 1 index page, 2 dictionary page, 3 data page v2. `encoding`
 -- is the values' (and a dictionary page's); `nvals` the levels or, in a
--- dictionary page, the entries; v2 adds `nnulls`, `nrows`, the two level
--- lengths and whether the values are compressed.
+-- dictionary page, the entries; v1 adds the encodings of the two kinds of level, `def-enc` and
+-- `rep-enc`; v2 `nnulls`, `nrows`, the two level lengths and whether the values are compressed.
 data PageHeader = {
   page-type: I64, usize: I64, csize: I64, nvals: I64, encoding: I64,
+  def-enc: I64, rep-enc: I64,
   nnulls: I64, nrows: I64, def-len: I64, rep-len: I64, v2-compressed: Bool
 }
 
@@ -108,15 +110,25 @@ element v = case v of
 
 col-meta: TVal -> ColMeta
 col-meta v =
-  let none = ColMeta { cptype = -1, codec = 0, nvalues = 0, uncompressed = 0, compressed = 0, data-offset = -1, dict-offset = -1 } in
+  let none = ColMeta { cptype = -1, codec = 0, nvalues = 0, uncompressed = 0, compressed = 0, data-offset = -1, dict-offset = -1, elsewhere = "" } in
   case v of
     ThStruct chunk -> case struct-field chunk 3 of
       Some m -> ColMeta {
         cptype = int-field m 1 -1, codec = int-field m 4 0, nvalues = int-field m 5 0,
         uncompressed = int-field m 6 0, compressed = int-field m 7 0,
-        data-offset = int-field m 9 -1, dict-offset = int-field m 11 -1 }
-      None -> none
+        data-offset = int-field m 9 -1, dict-offset = int-field m 11 -1, elsewhere = elsewhere-of chunk }
+      None -> ColMeta { cptype = -1, codec = 0, nvalues = 0, uncompressed = 0, compressed = 0, data-offset = -1, dict-offset = -1,
+                        elsewhere = (if elsewhere-of chunk == "" then "column chunk without its metadata" else elsewhere-of chunk) }
     _ -> none
+
+-- | Why a ColumnChunk's pages are not to be read from this file: its `file_path` names another,
+-- or it carries the metadata of an encrypted column.
+elsewhere-of: TFields -> String
+elsewhere-of chunk =
+  if 0 < bytes/len-i64 (bin-field chunk 1) then "column chunk stored in another file"
+    else case (fget chunk 8, fget chunk 9) of
+      (None, None) -> ""
+      _ -> "encrypted column"
 
 row-group: TVal -> RowGroup
 row-group v = case v of
@@ -144,7 +156,8 @@ file-meta b =
           schema = map element (list-field fs 2), num-rows = int-field fs 3 0,
           row-groups = map row-group (list-field fs 4), kv = map key-value (list-field fs 5) })
 
--- | The page header at `pos` of `b`, and where the page's data starts.
+-- | The page header at `pos` of `b`, and where the page's data starts. The header read is the
+-- one the page's type calls for; a data or dictionary page without it does not decode.
 page-header: Bytes -> I64 -> Option (PageHeader, I64)
 page-header b pos =
   let c = cur-new b pos in
@@ -154,16 +167,34 @@ page-header b pos =
       let t = int-field fs 1 -1 in
       let usz = int-field fs 2 0 in
       let csz = int-field fs 3 0 in
-      let base = PageHeader { page-type = t, usize = usz, csize = csz, nvals = 0, encoding = 0, nnulls = 0, nrows = 0,
-                              def-len = 0, rep-len = 0, v2-compressed = True } in
-      let h = case (struct-field fs 5, struct-field fs 7, struct-field fs 8) of
-            (Some d, _, _) -> PageHeader { page-type = t, usize = usz, csize = csz, nvals = int-field d 1 0, encoding = int-field d 2 0,
-                                           nnulls = 0, nrows = 0, def-len = 0, rep-len = 0, v2-compressed = True }
-            (_, Some d, _) -> PageHeader { page-type = t, usize = usz, csize = csz, nvals = int-field d 1 0, encoding = int-field d 2 0,
-                                           nnulls = 0, nrows = 0, def-len = 0, rep-len = 0, v2-compressed = True }
-            (_, _, Some d) -> PageHeader { page-type = t, usize = usz, csize = csz, nvals = int-field d 1 0, encoding = int-field d 4 0,
-                                           nnulls = int-field d 2 0, nrows = int-field d 3 0, def-len = int-field d 5 0,
-                                           rep-len = int-field d 6 0, v2-compressed = ne-i64 (int-field d 7 1) 0 }
-            _ -> base
-      in
-      Some (h, cur-pos c)
+      let header = own-header t fs in
+      case header of
+        None ->
+          if eq-i64 t 0 || eq-i64 t 2 || eq-i64 t 3 then None
+          else Some (header-with t usz csz TFEnd, cur-pos c)
+        Some d -> Some (header-with t usz csz d, cur-pos c)
+
+-- | The struct in a PageHeader's fields that a page of type `t` calls for.
+own-header: I64 -> TFields -> Option TFields
+own-header t fs =
+  if eq-i64 t 0 then struct-field fs 5
+  else if eq-i64 t 2 then struct-field fs 7
+  else if eq-i64 t 3 then struct-field fs 8
+  else None
+
+-- | The header of a page of type `t` from that struct's fields: the same field number means one
+-- thing in a v2 page and another in the other two.
+header-with: I64 -> I64 -> I64 -> TFields -> PageHeader
+header-with t usz csz d =
+  let v1 = eq-i64 t 0 in
+  let v2 = eq-i64 t 3 in
+  let enc = int-field d (if v2 then 4 else 2) 0 in
+  let denc = (if v1 then int-field d 3 3 else 3) in
+  let renc = (if v1 then int-field d 4 3 else 3) in
+  let nulls = (if v2 then int-field d 2 0 else 0) in
+  let rows = (if v2 then int-field d 3 0 else 0) in
+  let dlen = (if v2 then int-field d 5 0 else 0) in
+  let rlen = (if v2 then int-field d 6 0 else 0) in
+  let packed = (if v2 then ne-i64 (int-field d 7 1) 0 else True) in
+  PageHeader { page-type = t, usize = usz, csize = csz, nvals = int-field d 1 0, encoding = enc, def-enc = denc, rep-enc = renc,
+               nnulls = nulls, nrows = rows, def-len = dlen, rep-len = rlen, v2-compressed = packed }

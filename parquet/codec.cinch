@@ -5,7 +5,7 @@
 -- LZ4 codec, which writers have stored three ways: Hadoop's framing (each
 -- chunk an uncompressed and a compressed length, 4 bytes big-endian each,
 -- then a block), a bare block, or an LZ4 frame. Those are tried in that
--- order, as Arrow C++ does. LZO and Brotli have no Cinch decoder and are
+-- order, the one Arrow C++ is known for (NOTICE). LZO and Brotli have no Cinch decoder and are
 -- refused.
 --
 -- Upstream (upstream.json): apache/parquet-format apache-parquet-format-2.14.0 at 04d56f291,

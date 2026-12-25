@@ -1,168 +1,17 @@
 {
- "date": "2026-12-24T19:31:29-0600",
- "port_commit": "6185c816e",
- "machine": "chatg",
+ "date": "2026-12-25T08:33:28-0600",
+ "port_commit": "6e5780be0",
+ "machine": "cincha",
  "opt": 2,
  "compiler": {
   "name": "Cinch Stage 3",
-  "upstream_rev": "078988572f93cc03fb690c2003188f0a960c7282",
+  "upstream_rev": "dd48b48474aad47897522d8d913bd199ddaefb62",
   "upstream_date": "2026-12-24",
-  "patches": [
-   {
-    "file": "0001-name-the-colliding-unit.patch",
-    "sha256": "f3bd4c2416d6a31b2ef8a3f5c90081559b0344f247b2be9b0107d93c0aabcbff",
-    "subject": "Name the unit when a module's object collides with the library's"
-   },
-   {
-    "file": "0002-roots-are-own-definitions.patch",
-    "sha256": "e698e1f855e75853446b7e5c3326d363916f9c061fc4c8855083884a4dae1cba",
-    "subject": "A module's library roots are its own definitions only"
-   },
-   {
-    "file": "0003-precondition-calls-a-quantified-function.patch",
-    "sha256": "64b854ca9057a08863b1a3cf4599cd37134b758d475ea890ab3b6a8db5392bce",
-    "subject": "A precondition may call a function over quantified parameters"
-   },
-   {
-    "file": "0004-name-reserved-keywords.patch",
-    "sha256": "9e355082bdd507236378ec46e72b7c54e1e12c2f0fc1a08d01893e4c43fc85d3",
-    "subject": "Name a reserved keyword used as a binding or method name"
-   },
-   {
-    "file": "0006-target-alone-is-a-name.patch",
-    "sha256": "43a023156535fa22fa32c25dcf5fdb18d9b3c350fa3836a6fcbf1e0aa83f2df0",
-    "subject": "Refuse `target rewrite`, not every declaration that starts with `target`"
-   },
-   {
-    "file": "0007-refusal-names-its-file.patch",
-    "sha256": "c26289bc9c0a37d1108d9b067d5953e194b405ccd4cc69ffc5de968b44859b32",
-    "subject": "A refusal names the source file it is about"
-   },
-   {
-    "file": "0008-crate-diagnostics-name-the-module-file.patch",
-    "sha256": "fe1b8f111c837d0825b583331e3aa49eb0d8cb05abd2d1fa813f188b459dff54",
-    "subject": "cinch-bootstrap: a module's diagnostics name its source file"
-   },
-   {
-    "file": "0009-guard-reads-a-call-as-the-precondition-does.patch",
-    "sha256": "58b885a68422155f7cf3c00433609b96c93df01ce397b74de38eac21d4649f00",
-    "subject": "A branch on a call's word result is evidence for a precondition"
-   },
-   {
-    "file": "0011-a-program-can-import-the-provider-scalars.patch",
-    "sha256": "74932a05c77883415076f1df2f9e9c17306e4bc48af6c390ee489e63bc462580",
-    "subject": "A program's build can import the provider's scalars"
-   },
-   {
-    "file": "0013-wrapping-step-reads-as-exact-in-range.patch",
-    "sha256": "8fc62acf46ad5d195f29e3c5eda2ea2f480fbf074c1a00c6328c7b1a60ad40b9",
-    "subject": "A wrapping I64 step reads as exact where the facts keep it in range"
-   },
-   {
-    "file": "0015-a-linear-value-is-unique-only-when-proved.patch",
-    "sha256": "009a6116ba0a3671188db19bdb58756252028b8d638fb57f9a9ee51cde8fb141",
-    "subject": "A `%1` value is reused in place only when its count is known"
-   },
-   {
-    "file": "0036-a-library-enables-reclamation-when-loaded.patch",
-    "sha256": "dd6b68e9e3c9348cea7340b47ef2d6ab6b157557f9e0ba4478431ee020445812",
-    "subject": "A program with exports and no main enables reclamation when"
-   },
-   {
-    "file": "0037-a-manifest-reads-the-dependencies-array.patch",
-    "sha256": "183f006eb88ea6d08019f8301f32334c9cd542c86d929d8d842e3cf40bdbc038",
-    "subject": "pkg: read the `[[dependencies]]` array form of package.toml"
-   },
-   {
-    "file": "0038-a-git-dependency-installs-from-the-store-cache.patch",
-    "sha256": "f6e6503f19a0b5a7d009f9774f175fc2f6f9b2453be571b494dd3de1a98934d0",
-    "subject": "pkg: install a git dependency from the store's git cache"
-   },
-   {
-    "file": "0039-install-locked-refuses-a-lock-that-does-not-match.patch",
-    "sha256": "26b07fa41a8361cf55fbc4c3cc92a8f2967cf0040b7015fbb59f1382e61d56e4",
-    "subject": "pkg: `install --locked` refuses a lock that does not match"
-   },
-   {
-    "file": "0040-mldsa-exports-internal-mu-and-prehash.patch",
-    "sha256": "5948aa1de9834e6a160e5833bab87fe3fc7a24782706117cdac357e2a348272d",
-    "subject": "crypto/ml-dsa: export the internal, external-mu and"
-   },
-   {
-    "file": "0041-lambda-set-raises-the-checkers-partial-alias.patch",
-    "sha256": "37340ca6f83f1775f8b39b6db5c25236a6bcccb91ebd293b90995477ad901432",
-    "subject": "Lambda-set specialization raises the checker's alias of a partial call"
-   },
-   {
-    "file": "0042-borrow-inference-reads-a-bytes-store-as-a-load.patch",
-    "sha256": "b7531cbefee2de632500fdf44935a626c4ccb2b6b72a37f71abf2bf6675ec054",
-    "subject": "Borrow inference reads a Bytes store as it reads a load"
-   },
-   {
-    "file": "0043-mldsa-helpers-are-branch-free.patch",
-    "sha256": "3a1c0daf75f78056c6705f21241753a462776d778dc3df2e1b465a7aa1bff5c8",
-    "subject": "crypto/ml-dsa: modular helpers and MakeHint without"
-   },
-   {
-    "file": "0048-a-case-on-array-get-builds-no-option.patch",
-    "sha256": "2dac071abf750ed59fb9758aae47d332ff60c18b80bf57d792b6350b0818bc32",
-    "subject": "A case on array/get reads the element without building an"
-   },
-   {
-    "file": "0049-a-tuple-of-two-or-three-words-is-returned-in-registers.patch",
-    "sha256": "76933af1cddd491da0e89bf647653dfc08360f0ad3201d56ff08963521169d1e",
-    "subject": "A tuple of two or three words is returned in registers"
-   },
-   {
-    "file": "0052-1-check-a-redeclared-intrinsic-against-the-library-precondition.patch",
-    "sha256": "ea44b4e4056191dc5269101a49abc963f9e649b97a867f4698365a254e2fbb0f",
-    "subject": "Check a redeclared byte or Nat intrinsic against the"
-   },
-   {
-    "file": "0052-2-check-a-redeclared-intrinsics-precondition-in-the-seed.patch",
-    "sha256": "593f3e5a38f3f2685e866b81a0dc36c1df6b0d71f894a2bc790f72233a2057c5",
-    "subject": "Check a redeclared byte or Nat intrinsic's precondition in"
-   },
-   {
-    "file": "0056-resolve-a-constructors-proof-field-in-an-imported-scheme.patch",
-    "sha256": "343abd12d35950b47263413bff192f9282e10764ac896641743d18aa50eb1038",
-    "subject": "Resolve a constructor's proof field in an imported scheme,"
-   },
-   {
-    "file": "0057-every-fixed-array-index-is-proved.patch",
-    "sha256": "e558ea79f6e4985424ef581e2cee4d950c4da16c7354af37beb10cd4783871a0",
-    "subject": "Prove every FixedArray index is below the array's length"
-   },
-   {
-    "file": "0062-an-export-copies-bytes-parameters-in.patch",
-    "sha256": "7ff2c2da7a4c911400a942c80af94675806deaae201b406a5e85f61a62bd7c70",
-    "subject": "Copy an export's Bytes parameter in from C's pointer and"
-   },
-   {
-    "file": "0063-bool-crosses-the-foreign-boundary-as-c-bool.patch",
-    "sha256": "a44b6690da28ea8ed1297bc14e1df9c7057c9509446c34cb1929fc761c3b7a52",
-    "subject": "Pass Bool across the foreign boundary as C's bool"
-   },
-   {
-    "file": "0064-an-export-returns-bytes-as-an-owned-handle.patch",
-    "sha256": "5efab424129bdeeea8e906d378adac598455c418536d75a46fe208ff6df3fdc4",
-    "subject": "Return an export's Bytes result to C as an owned handle"
-   },
-   {
-    "file": "0068-a-self-recursive-function-returns-its-product-in-registers.patch",
-    "sha256": "902fe2fe7156783f5b232383ee25308337b76e6cf10e25c95a5db049c28a12b6",
-    "subject": "A self-recursive function returns its product in registers,"
-   },
-   {
-    "file": "0071-a-finalized-block-runs-its-reclaimer-on-the-fast-free.patch",
-    "sha256": "ef81c473dabef0f584b8247cfe9f9e8d4433de66bd6c093aa877aa1ef57c6f84",
-    "subject": "Run a finalized block's reclaimer when the small heap frees"
-   }
-  ],
-  "tree_diff_sha256": "52d3a49901d447ae9868438351177fd17d96f44499453d35ee551eb7923fe6ce",
-  "stage3_sha256": "749ef18036e64b84e63d24604a7f75c8801a6650e91b6c49e29478122b13c5b1",
-  "driver_sha256": "e0e48cf3db80d48e31974085d4632ca5fff151b729c3965575ef83b3d70fc4c3",
-  "driver_key": null,
+  "patches": [],
+  "tree_diff_sha256": null,
+  "stage3_sha256": "f8eb992e6eb09eedbdcd7b552e421fa644b514d3fac741a731e42035c51b7a5d",
+  "driver_sha256": "2be93aa7868957d6b370bb8e2f9311badc6670afb3dcee47d9deba0e6349cd19",
+  "driver_key": "decb48720986a595",
   "target": "x86_64-pc-linux-gnu",
   "llvm": "Ubuntu clang version 21.1.8 (6ubuntu1)",
   "os": "Ubuntu 26.04.1 LTS"
@@ -201,18 +50,18 @@
    "outcome": "proved",
    "reasons": [],
    "files": {
-    "parquet/alp.cinch": "281bd568a5e2bc64aef81ed51da85446a43fa450",
-    "parquet/assemble.cinch": "347cef10a640993d20b0532e80e2bedbd0130232",
-    "parquet/bytes.cinch": "cd3cb840b3072a247afb9728bd39d0a8695f5b33",
-    "parquet/codec.cinch": "2f008cc9d8a7282bab33fc2f6bc09b5248def64d",
-    "parquet/column.cinch": "80da7c704f74fe4cd4addc7d91b4c785bcdd9178",
+    "parquet/alp.cinch": "11760f9cb5f6410837e5c1759afa708231c3d34e",
+    "parquet/assemble.cinch": "01af555cc7fbfc2a121071addd38555b09e00cea",
+    "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
+    "parquet/codec.cinch": "9eb7a0914e80addfc2110c3021284f64c36eb81e",
+    "parquet/column.cinch": "2dc3c05ab358cf845ed4189c5c00a3c255623693",
     "parquet/load.cinch": "226e992c01c021aea4f70eaa56b6122e1a0b0ef0",
-    "parquet/meta.cinch": "4219ccc3ef17c6aca3f6fec89923737786865af8",
-    "parquet/read.cinch": "54f5a5141b2d0e24c3e57504380ff787fff572f8",
-    "parquet/rle.cinch": "2b24f8462edd88ab463bb647cb9dd2b65c835cde",
-    "parquet/schema.cinch": "e66b21bf34927337ab495ab90b1050b5139cc278",
+    "parquet/meta.cinch": "55b3121be1f72421a50653472427e5623b0dcb14",
+    "parquet/read.cinch": "15f051e694ff8132beece3f9a30b1f9310edac22",
+    "parquet/rle.cinch": "d322964db0f7d8ecd8e02087211f306db945eb68",
+    "parquet/schema.cinch": "6f082c14be1be900a896a9040c089bd3f1b285e4",
     "parquet/thrift.cinch": "1053564ba94593cb92550625471c79e99dca3926",
-    "parquet/write.cinch": "6f37cc6ad3bf57d869a5d12e48a683ed3d1cf382",
+    "parquet/write.cinch": "4321b9b78d34784fe040373b0526d57f5a3ff28e",
     "pqwrite.cinch": "30c77b4b1bf8538358059c73391199ea8e0b8bf5",
     "proofs/false/effects-ambient/clock-read.cinch": "6e802579a4ad2a65e737c22ea93445fd65d0e031",
     "proofs/false/effects-ambient/clock-read/bytes.cinch": "3878c19e28cdf8f03c5e4ab52aa37e9a4dac00b1",
@@ -257,18 +106,18 @@
    "outcome": "proved",
    "reasons": [],
    "files": {
-    "parquet/alp.cinch": "281bd568a5e2bc64aef81ed51da85446a43fa450",
-    "parquet/assemble.cinch": "347cef10a640993d20b0532e80e2bedbd0130232",
-    "parquet/bytes.cinch": "cd3cb840b3072a247afb9728bd39d0a8695f5b33",
-    "parquet/codec.cinch": "2f008cc9d8a7282bab33fc2f6bc09b5248def64d",
-    "parquet/column.cinch": "80da7c704f74fe4cd4addc7d91b4c785bcdd9178",
+    "parquet/alp.cinch": "11760f9cb5f6410837e5c1759afa708231c3d34e",
+    "parquet/assemble.cinch": "01af555cc7fbfc2a121071addd38555b09e00cea",
+    "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
+    "parquet/codec.cinch": "9eb7a0914e80addfc2110c3021284f64c36eb81e",
+    "parquet/column.cinch": "2dc3c05ab358cf845ed4189c5c00a3c255623693",
     "parquet/load.cinch": "226e992c01c021aea4f70eaa56b6122e1a0b0ef0",
-    "parquet/meta.cinch": "4219ccc3ef17c6aca3f6fec89923737786865af8",
-    "parquet/read.cinch": "54f5a5141b2d0e24c3e57504380ff787fff572f8",
-    "parquet/rle.cinch": "2b24f8462edd88ab463bb647cb9dd2b65c835cde",
-    "parquet/schema.cinch": "e66b21bf34927337ab495ab90b1050b5139cc278",
+    "parquet/meta.cinch": "55b3121be1f72421a50653472427e5623b0dcb14",
+    "parquet/read.cinch": "15f051e694ff8132beece3f9a30b1f9310edac22",
+    "parquet/rle.cinch": "d322964db0f7d8ecd8e02087211f306db945eb68",
+    "parquet/schema.cinch": "6f082c14be1be900a896a9040c089bd3f1b285e4",
     "parquet/thrift.cinch": "1053564ba94593cb92550625471c79e99dca3926",
-    "parquet/write.cinch": "6f37cc6ad3bf57d869a5d12e48a683ed3d1cf382",
+    "parquet/write.cinch": "4321b9b78d34784fe040373b0526d57f5a3ff28e",
     "pqwrite.cinch": "30c77b4b1bf8538358059c73391199ea8e0b8bf5",
     "proofs/false/effects-ambient/clock-read.cinch": "6e802579a4ad2a65e737c22ea93445fd65d0e031",
     "proofs/false/effects-ambient/clock-read/bytes.cinch": "3878c19e28cdf8f03c5e4ab52aa37e9a4dac00b1",
@@ -301,18 +150,18 @@
    "outcome": "proved",
    "reasons": [],
    "files": {
-    "parquet/alp.cinch": "281bd568a5e2bc64aef81ed51da85446a43fa450",
-    "parquet/assemble.cinch": "347cef10a640993d20b0532e80e2bedbd0130232",
-    "parquet/bytes.cinch": "cd3cb840b3072a247afb9728bd39d0a8695f5b33",
-    "parquet/codec.cinch": "2f008cc9d8a7282bab33fc2f6bc09b5248def64d",
-    "parquet/column.cinch": "80da7c704f74fe4cd4addc7d91b4c785bcdd9178",
+    "parquet/alp.cinch": "11760f9cb5f6410837e5c1759afa708231c3d34e",
+    "parquet/assemble.cinch": "01af555cc7fbfc2a121071addd38555b09e00cea",
+    "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
+    "parquet/codec.cinch": "9eb7a0914e80addfc2110c3021284f64c36eb81e",
+    "parquet/column.cinch": "2dc3c05ab358cf845ed4189c5c00a3c255623693",
     "parquet/load.cinch": "226e992c01c021aea4f70eaa56b6122e1a0b0ef0",
-    "parquet/meta.cinch": "4219ccc3ef17c6aca3f6fec89923737786865af8",
-    "parquet/read.cinch": "54f5a5141b2d0e24c3e57504380ff787fff572f8",
-    "parquet/rle.cinch": "2b24f8462edd88ab463bb647cb9dd2b65c835cde",
-    "parquet/schema.cinch": "e66b21bf34927337ab495ab90b1050b5139cc278",
+    "parquet/meta.cinch": "55b3121be1f72421a50653472427e5623b0dcb14",
+    "parquet/read.cinch": "15f051e694ff8132beece3f9a30b1f9310edac22",
+    "parquet/rle.cinch": "d322964db0f7d8ecd8e02087211f306db945eb68",
+    "parquet/schema.cinch": "6f082c14be1be900a896a9040c089bd3f1b285e4",
     "parquet/thrift.cinch": "1053564ba94593cb92550625471c79e99dca3926",
-    "parquet/write.cinch": "6f37cc6ad3bf57d869a5d12e48a683ed3d1cf382",
+    "parquet/write.cinch": "4321b9b78d34784fe040373b0526d57f5a3ff28e",
     "pqwrite.cinch": "30c77b4b1bf8538358059c73391199ea8e0b8bf5",
     "proofs/false/effects-foreign/libc-import.cinch": "c64b9abe317d02e3e50ebbc4714c23c66cb14ce2",
     "proofs/false/effects-foreign/libc-import/bytes.cinch": "828530fb5af707531fa0dadf6482c466bba7e167",
@@ -330,8 +179,8 @@
    "built": true,
    "obligations": null,
    "files": {
-    "parquet/bytes.cinch": "cd3cb840b3072a247afb9728bd39d0a8695f5b33",
-    "parquet/meta.cinch": "4219ccc3ef17c6aca3f6fec89923737786865af8",
+    "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
+    "parquet/meta.cinch": "55b3121be1f72421a50653472427e5623b0dcb14",
     "parquet/thrift.cinch": "1053564ba94593cb92550625471c79e99dca3926",
     "proofs/false/metadata-bounds/binary-copy.cinch": "b8a8122256302f778c38f12409f50e825709c93b",
     "proofs/false/metadata-bounds/byte-at-end.cinch": "a41d1394684011b890012c423ac504e03ebe9bf5",
@@ -349,8 +198,8 @@
    "built": true,
    "obligations": null,
    "files": {
-    "parquet/bytes.cinch": "cd3cb840b3072a247afb9728bd39d0a8695f5b33",
-    "parquet/meta.cinch": "4219ccc3ef17c6aca3f6fec89923737786865af8",
+    "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
+    "parquet/meta.cinch": "55b3121be1f72421a50653472427e5623b0dcb14",
     "parquet/thrift.cinch": "1053564ba94593cb92550625471c79e99dca3926",
     "proofs/false/metadata-no-fault/depth-left.cinch": "9c5acf8c049f08c9e70a3009f6e83bd961c66358",
     "proofs/false/metadata-no-fault/negative-length.cinch": "e6609059853e408089a4796ca61ad617298d3e94",
@@ -368,25 +217,27 @@
    "built": true,
    "obligations": null,
    "files": {
-    "parquet/alp.cinch": "281bd568a5e2bc64aef81ed51da85446a43fa450",
-    "parquet/bytes.cinch": "cd3cb840b3072a247afb9728bd39d0a8695f5b33",
-    "parquet/codec.cinch": "2f008cc9d8a7282bab33fc2f6bc09b5248def64d",
-    "parquet/column.cinch": "80da7c704f74fe4cd4addc7d91b4c785bcdd9178",
-    "parquet/rle.cinch": "2b24f8462edd88ab463bb647cb9dd2b65c835cde",
-    "proofs/false/pages-bounds/alp-store.cinch": "b86ab80cd94947cd531a24f01f0f03a423c860b4",
+    "parquet/alp.cinch": "11760f9cb5f6410837e5c1759afa708231c3d34e",
+    "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
+    "parquet/codec.cinch": "9eb7a0914e80addfc2110c3021284f64c36eb81e",
+    "parquet/column.cinch": "2dc3c05ab358cf845ed4189c5c00a3c255623693",
+    "parquet/rle.cinch": "d322964db0f7d8ecd8e02087211f306db945eb68",
+    "proofs/false/pages-bounds/alp-store.cinch": "daaf8336a1f512c055ad801a9e5e681b0a7c57bf",
     "proofs/false/pages-bounds/dictionary-entry.cinch": "c014364f0392c7b0a71bb6adfe573b5bc0ff79d8",
-    "proofs/false/pages-bounds/packed-word.cinch": "a539554cb24c2a0180a094a0ce5363ba2bb5030f",
-    "proofs/false/pages-bounds/slot-store.cinch": "202b6ced09851bd1e23365700adba85b55e7b481",
-    "proofs/pages-check.cinch": "9e1fe3f5c60e30633537186472d29e33e94f6b0d"
+    "proofs/false/pages-bounds/limit-of-other.cinch": "72031cd93d03fa4816ade50619f4ad36a2178554",
+    "proofs/false/pages-bounds/packed-word.cinch": "2be2ee4ebda493d43e339eb53c20a514ff25fff4",
+    "proofs/false/pages-bounds/slot-store.cinch": "d801c33a24657cbf23bfc4504a376ce5f5736cdd",
+    "proofs/pages-check.cinch": "3c21ff17da03bb9e23fb9fb523455c4ef6ebd283"
    },
    "false": {
     "proofs/false/pages-bounds/alp-store.cinch": "refused",
     "proofs/false/pages-bounds/dictionary-entry.cinch": "refused",
+    "proofs/false/pages-bounds/limit-of-other.cinch": "refused",
     "proofs/false/pages-bounds/packed-word.cinch": "refused",
     "proofs/false/pages-bounds/slot-store.cinch": "refused"
    },
    "assumed": [
-    "text/crc64.cinch:prim:text/crc64.crc64-has-clmul#4285685712243975574"
+    "text/crc64.cinch:prim:crc64-has-clmul"
    ]
   },
   "kernel/no-overflow": {
@@ -395,12 +246,12 @@
    "built": true,
    "obligations": null,
    "files": {
-    "parquet/bytes.cinch": "cd3cb840b3072a247afb9728bd39d0a8695f5b33",
-    "parquet/rle.cinch": "2b24f8462edd88ab463bb647cb9dd2b65c835cde",
+    "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
+    "parquet/rle.cinch": "d322964db0f7d8ecd8e02087211f306db945eb68",
     "proofs/false/runs-no-overflow/past-unchecked.cinch": "3a6fe421b9d2f9ddd2538fedb63656b11fd7701c",
     "proofs/false/runs-no-overflow/product-unbounded.cinch": "b4dcca3a263bd984b5fe8e5dda815b12a8319595",
     "proofs/false/runs-no-overflow/run-negative.cinch": "b7045cf41a3fd74494783adfdecf9619f13265a9",
-    "proofs/pages-check.cinch": "9e1fe3f5c60e30633537186472d29e33e94f6b0d"
+    "proofs/pages-check.cinch": "3c21ff17da03bb9e23fb9fb523455c4ef6ebd283"
    },
    "false": {
     "proofs/false/runs-no-overflow/past-unchecked.cinch": "refused",
@@ -408,7 +259,7 @@
     "proofs/false/runs-no-overflow/run-negative.cinch": "refused"
    },
    "assumed": [
-    "text/crc64.cinch:prim:text/crc64.crc64-has-clmul#4285685712243975574"
+    "text/crc64.cinch:prim:crc64-has-clmul"
    ]
   },
   "kernel/bounded-output": {
@@ -417,16 +268,16 @@
    "built": true,
    "obligations": null,
    "files": {
-    "parquet/bytes.cinch": "cd3cb840b3072a247afb9728bd39d0a8695f5b33",
-    "parquet/column.cinch": "80da7c704f74fe4cd4addc7d91b4c785bcdd9178",
+    "parquet/bytes.cinch": "d1bbce56098ffd112d4d24e02bbcf3c4468b005a",
+    "parquet/column.cinch": "2dc3c05ab358cf845ed4189c5c00a3c255623693",
     "proofs/false/pages-output/limit-dropped.cinch": "56ae592eb57f8942d09ce28abe39ca8050c290e3",
-    "proofs/pages-check.cinch": "9e1fe3f5c60e30633537186472d29e33e94f6b0d"
+    "proofs/pages-check.cinch": "3c21ff17da03bb9e23fb9fb523455c4ef6ebd283"
    },
    "false": {
     "proofs/false/pages-output/limit-dropped.cinch": "refused"
    },
    "assumed": [
-    "text/crc64.cinch:prim:text/crc64.crc64-has-clmul#4285685712243975574"
+    "text/crc64.cinch:prim:crc64-has-clmul"
    ]
   },
   "kernel/matches-reference": {
@@ -435,9 +286,9 @@
    "built": true,
    "obligations": null,
    "files": {
-    "parquet/alp.cinch": "281bd568a5e2bc64aef81ed51da85446a43fa450",
-    "parquet/column.cinch": "80da7c704f74fe4cd4addc7d91b4c785bcdd9178",
-    "parquet/rle.cinch": "2b24f8462edd88ab463bb647cb9dd2b65c835cde",
+    "parquet/alp.cinch": "11760f9cb5f6410837e5c1759afa708231c3d34e",
+    "parquet/column.cinch": "2dc3c05ab358cf845ed4189c5c00a3c255623693",
+    "parquet/rle.cinch": "d322964db0f7d8ecd8e02087211f306db945eb68",
     "proofs/false/values-match/bit-bytes-tight.cinch": "950e027c46098f1689045b1b3d255bb4bb150338",
     "proofs/false/values-match/delta32-unsigned.cinch": "4ac2ec1ddf67d32a47d1a0b59ffaaa675eb73d5b",
     "proofs/false/values-match/entry-at-count.cinch": "2f2ab73547f64a0233721a5ba7fe582b4a8735bc",
@@ -461,7 +312,7 @@
     "proofs/false/values-match/zigzag-unsigned.cinch": "refused"
    },
    "assumed": [
-    "text/crc64.cinch:prim:text/crc64.crc64-has-clmul#4285685712243975574"
+    "text/crc64.cinch:prim:crc64-has-clmul"
    ]
   }
  }

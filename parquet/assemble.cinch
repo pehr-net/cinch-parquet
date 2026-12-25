@@ -28,7 +28,7 @@ import data/bytes as data-bytes
 import data/list (elem)
 import data/nat as nat
 import data/string as string
-import parquet/bytes (copy-into, le32-at, le64-at, set-le32, set-le64, set-u8, times-within, u8-at)
+import parquet/bytes (copy-into, last4, last8, le32-at, le64-at, set-le32, set-le64, set-u8, times-within, u8-at)
 import parquet/column (Leaf)
 import parquet/meta (Element)
 import parquet/schema (first-leaf, is-list-group, is-map-group, list-element, node-type, only-kid, SCons, SEnd, SNode, SNodes)
@@ -66,6 +66,12 @@ kids-leaves d ns acc = case ns of
 -- per-value level reads below compile inline rather than as a call into another module.
 level-at: Bytes -> I64 -> I64
 level-at b i = if 0 <= i && i < data-bytes/len-i64 b then u8-to-i64 (data-bytes/get-u8-at b i) else 0
+
+-- | The 32-bit word at `i` of `b`, whose limit is `lim`; 0 outside the bytes. The loops below
+-- take their buffers' limits as arguments, found once, as parquet/column's do.
+#[inline(always)]
+word-in: (b: Bytes) -> (lim: { l: I64 | l + 4 <= data-bytes/len-i64 b }) -> I64 -> I64
+word-in b lim i = if 0 <= i && i <= lim then u32-to-i64 (data-bytes/load-le32-at b i) else 0
 
 def-at: Leaf -> I64 -> I64
 def-at l i = if eq-i64 l.maxdef 0 then 0 else level-at l.defs i
@@ -150,22 +156,23 @@ valid-bits defs reps md mr e r nd bits i s valid k =
 list-offsets: Leaf -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes
 list-offsets l e r e2 r2 n =
   let offs = data-bytes/new (nat-of (wrapping-mul-i64 4 (wrapping-add-i64 n 1))) in
-  let total = offsets-go l.defs l.reps l.maxrep e r e2 r2 offs 0 0 0 (nat-of l.lcount) in
+  let offs4 = last4 offs in
+  let total = offsets-go l.defs l.reps l.maxrep e r e2 r2 offs offs4 0 0 0 (nat-of l.lcount) in
   -- inline store, friction 43: back to the helper once patched
   let put-i = (wrapping-mul-i64 4 n) in
   let put-v = total in
-  let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (data-bytes/len-i64 offs) 4 then data-bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
+  let _ = if 0 <= put-i && put-i <= offs4 then data-bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
   offs
 
-offsets-go: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> I64
-offsets-go defs reps mr e r e2 r2 offs i o elems k =
+offsets-go: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> (offs: Bytes) -> (offs4: { l: I64 | l + 4 <= data-bytes/len-i64 offs }) -> I64 -> I64 -> I64 -> Nat -> I64
+offsets-go defs reps mr e r e2 r2 offs offs4 i o elems k =
   if k == 0 then elems
     else
       let starts = lv-slot defs reps mr e r i in
-      let _ = if starts then set-le32 offs o elems else () in
+      let _ = if starts && 0 <= o && o <= offs4 then data-bytes/store-le32-at offs o (wrapping-i64-to-u32 elems) else () in
       let o2 = if starts then wrapping-add-i64 o 4 else o in
       let elems2 = if lv-slot defs reps mr e2 r2 i then wrapping-add-i64 elems 1 else elems in
-      offsets-go defs reps mr e r e2 r2 offs (wrapping-add-i64 i 1) o2 elems2 (k - 1)
+      offsets-go defs reps mr e r e2 r2 offs offs4 (wrapping-add-i64 i 1) o2 elems2 (k - 1)
 
 -- Arrays ---------------------------------------------------------------------
 
@@ -286,10 +293,12 @@ slot-bytes l kind =
 
 leaf-array: Leaf -> Element -> ArrowType -> I64 -> I64 -> I64 -> (Bytes, I64) -> Result String ArrowArray
 leaf-array l el kind e r count valid =
-  if is-null-type kind then Ok (ArrowArray { kind = TNull, len = count, nulls = count, validity = empty (), offsets = empty (),
+  if is-null-type kind && 0 < l.nv then Err "a value in a column annotated as always null"
+    else if is-null-type kind then Ok (ArrowArray { kind = TNull, len = count, nulls = count, validity = empty (), offsets = empty (),
                                               values = empty (), sizes = empty (), variadic = Nil, children = ArraysEnd, dict = NoDict })
     else if times-within count (slot-bytes l kind) l.limit < 0 then Err "column's values pass the limit"
     else if not (int-fits kind l.width) then Err "integer type wider than its column"
+    else if not (decimals-fit l (conv-of l kind) 0 (nat-of l.nv)) then Err "decimal value past its Arrow type's width"
     else if eq-i64 l.width 0 then
       case kind of
         TDecimal bits _ _ ->
@@ -310,6 +319,27 @@ leaf-array l el kind e r count valid =
           let _ = spread l e r c out in
           Ok (make kind count valid (data-bytes/new 0) out Nil)
 
+-- | Whether big-endian decimals `v` onward keep their value in `ow` bytes: what a longer one has
+-- before its last `ow` bytes must be its sign. Other conversions hold every value.
+decimals-fit: Leaf -> Conv -> I64 -> Nat -> Bool
+decimals-fit l c v k =
+  if k == 0 || c.mode < 3 || 4 < c.mode || (eq-i64 c.mode 3 && l.width <= c.ow) then True
+    else
+      let fixed = eq-i64 c.mode 3 in
+      let st = if fixed then wrapping-mul-i64 v l.width else le32-at l.offs (wrapping-mul-i64 4 v) in
+      let len = if fixed then l.width else wrapping-sub-i64 (le32-at l.offs (wrapping-mul-i64 4 (wrapping-add-i64 v 1))) st in
+      let src = if fixed then l.vals else l.data in
+      let extra = wrapping-sub-i64 len c.ow in
+      let sign = if 128 <= u8-at src (wrapping-add-i64 st extra) then 255 else 0 in
+      if extra <= 0 || all-byte src st sign (nat-of extra) then decimals-fit l c (wrapping-add-i64 v 1) (k - 1) else False
+
+-- | The `k` bytes from `i` are all `b`.
+all-byte: Bytes -> I64 -> I64 -> Nat -> Bool
+all-byte src i b k =
+  if k == 0 then True
+    else if ne-i64 (u8-at src i) b then False
+    else all-byte src (wrapping-add-i64 i 1) b (k - 1)
+
 -- | An integer type, whose width the file gives, is one Arrow has and no wider than the
 -- column's values.
 int-fits: ArrowType -> I64 -> Bool
@@ -326,20 +356,24 @@ is-null-type t = case t of
 string-offsets: Leaf -> I64 -> I64 -> I64 -> Bytes
 string-offsets l e r count =
   let offs = data-bytes/new (nat-of (wrapping-mul-i64 4 (wrapping-add-i64 count 1))) in
-  let _ = offsets-of l.defs l.reps l.maxdef l.maxrep e r l.offs offs 0 4 0 (nat-of l.lcount) in
+  let loffs = l.offs in
+  let loffs4 = last4 loffs in
+  let offs4 = last4 offs in
+  let _ = offsets-of l.defs l.reps l.maxdef l.maxrep e r loffs loffs4 offs offs4 0 4 0 (nat-of l.lcount) in
   offs
 
-offsets-of: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> Bytes -> Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
-offsets-of defs reps md mr e r loffs offs i o v k =
+offsets-of: Bytes -> Bytes -> I64 -> I64 -> I64 -> I64
+  -> (loffs: Bytes) -> (loffs4: { l: I64 | l + 4 <= data-bytes/len-i64 loffs }) -> (offs: Bytes) -> (offs4: { l: I64 | l + 4 <= data-bytes/len-i64 offs }) -> I64 -> I64 -> I64 -> Nat -> Unit
+offsets-of defs reps md mr e r loffs loffs4 offs offs4 i o v k =
   if k == 0 then ()
     else if lv-slot defs reps mr e r i then
       let v2 = if eq-i64 (lv-def defs md i) md then wrapping-add-i64 v 4 else v in
       -- inline store, friction 43: back to the helper once patched
       let put-i = o in
-      let put-v = (le32-at loffs v2) in
-      let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (data-bytes/len-i64 offs) 4 then data-bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
-      offsets-of defs reps md mr e r loffs offs (wrapping-add-i64 i 1) (wrapping-add-i64 o 4) v2 (k - 1)
-    else offsets-of defs reps md mr e r loffs offs (wrapping-add-i64 i 1) o v (k - 1)
+      let put-v = (word-in loffs loffs4 v2) in
+      let _ = if 0 <= put-i && put-i <= offs4 then data-bytes/store-le32-at offs put-i (wrapping-i64-to-u32 put-v) else () in
+      offsets-of defs reps md mr e r loffs loffs4 offs offs4 (wrapping-add-i64 i 1) (wrapping-add-i64 o 4) v2 (k - 1)
+    else offsets-of defs reps md mr e r loffs loffs4 offs offs4 (wrapping-add-i64 i 1) o v (k - 1)
 
 -- | Each present value into its slot of `out`, converted. Plain words of 4 and 8 bytes move
 -- in their own loops; every other conversion goes value by value through `put`.
@@ -386,13 +420,15 @@ spread-go l e r c out i s v k =
           let w = c.ow in
           -- inline store, friction 43: back to the helper once patched
           let _ = if eq-i64 c.mode 0 && eq-i64 w 4 then
-                    let x = le32-at l.vals (wrapping-mul-i64 v 4) in
-                    let o = wrapping-mul-i64 s 4 in
-                    if 0 <= o && o <= wrapping-sub-i64 (data-bytes/len-i64 out) 4 then data-bytes/store-le32-at out o (wrapping-i64-to-u32 x) else ()
+                    let word4 = le32-at l.vals (wrapping-mul-i64 v 4) in
+                    let at4 = wrapping-mul-i64 s 4 in
+                    let out-last4 = last4 out in
+                    if 0 <= at4 && at4 <= out-last4 then data-bytes/store-le32-at out at4 (wrapping-i64-to-u32 word4) else ()
                   else if eq-i64 c.mode 0 && eq-i64 w 8 then
-                    let x = le64-at l.vals (wrapping-mul-i64 v 8) in
-                    let o = wrapping-mul-i64 s 8 in
-                    if 0 <= o && o <= wrapping-sub-i64 (data-bytes/len-i64 out) 8 then data-bytes/store-le64-at out o (wrapping-i64-to-u64 x) else ()
+                    let word8 = le64-at l.vals (wrapping-mul-i64 v 8) in
+                    let at8 = wrapping-mul-i64 s 8 in
+                    let out-last8 = last8 out in
+                    if 0 <= at8 && at8 <= out-last8 then data-bytes/store-le64-at out at8 (wrapping-i64-to-u64 word8) else ()
                   else put l c out s v in
           spread-go l e r c out (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) (wrapping-add-i64 v 1) (k - 1)
         else spread-go l e r c out (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) v (k - 1)
@@ -428,7 +464,8 @@ sign-fill out at ow x =
   -- inline store, friction 43: back to the helper once patched
   let put-i = at in
   let put-v = x in
-  let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (data-bytes/len-i64 out) 8 then data-bytes/store-le64-at out put-i (wrapping-i64-to-u64 put-v) else () in
+  let out-last8 = last8 out in
+  let _ = if 0 <= put-i && put-i <= out-last8 then data-bytes/store-le64-at out put-i (wrapping-i64-to-u64 put-v) else () in
   fill-byte out (wrapping-add-i64 at 8) (if x < 0 then 255 else 0) (nat-of (wrapping-sub-i64 ow 8))
 
 fill-byte: Bytes -> I64 -> I64 -> Nat -> Unit
@@ -442,7 +479,7 @@ fill-byte out at b k =
       fill-byte out (wrapping-add-i64 at 1) b (k - 1)
 
 -- | `len` big-endian bytes from `src` at `p`, written as `ow` little-endian
--- bytes at `at`, sign-extended. Longer input keeps its low `ow` bytes.
+-- bytes at `at`, sign-extended. Longer input keeps its low `ow` bytes (`decimals-fit`).
 from-big-endian: Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> Unit
 from-big-endian out at ow src p len =
   let neg = 0 < len && 128 <= u8-at src p in
