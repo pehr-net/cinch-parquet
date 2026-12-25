@@ -154,6 +154,8 @@ read-chunk lim file cm ptype tlen maxdef maxrep =
     else if eq-i64 total 0 then Ok (Leaf { lcount = 0, maxdef = maxdef, maxrep = maxrep, defs = bytes/new 0, reps = bytes/new 0,
                                    nv = 0, width = w, ptype = ptype, vals = bytes/new 0, offs = bytes/new 4, data = bytes/new 0, limit = lim })
     else if total < 0 || start < 4 || cm.compressed < 0 || wrapping-sub-i64 (bytes/len-i64 file) start < cm.compressed then Err "column chunk outside the file"
+    -- A list's offsets are 32 bits, and count at most every level.
+    else if 0 < maxrep && 2147483647 < total then Err "column chunk holds more levels than 32-bit offsets count"
     else if times-within (wrapping-add-i64 total 1) (value-share ptype w) lim < 0 then Err (past-limit "column chunk" lim)
     else
       let acc = new-acc lim (first-room cm.compressed) total maxdef maxrep w total cm.uncompressed in
@@ -174,7 +176,7 @@ pages file codec ptype w maxdef maxrep total end pos acc dict k =
       Some (h, at) ->
         let next = wrapping-add-i64 at h.csize in
         if h.csize < 0 || wrapping-sub-i64 (bytes/len-i64 file) at < h.csize then Err "page outside the file"
-          else if wrapping-sub-i64 acc.lim 8 < h.usize then Err (past-limit "page" acc.lim)
+          else if wrapping-sub-i64 (data-limit acc) 8 < h.usize then Err (past-limit "page" (data-limit acc))
           else if eq-i64 h.page-type 2 && times-within h.nvals (if 0 < w then w else 4) h.usize < 0 then Err "dictionary page holds fewer entries than it claims"
           else if eq-i64 h.page-type 2 then
             case decompress codec (slice file at h.csize) h.usize of
@@ -364,7 +366,7 @@ pair-b: (I64, I64) -> I64
 pair-b p = case p of
   (_, y) -> y
 
--- | The most bytes a chunk's byte arrays may add up to: the limit, or what their offsets, like
+-- | The most bytes a chunk's byte arrays, or a page, may have: the limit, or what offsets, like
 -- Arrow's, can state in 32 bits.
 data-limit: Acc -> I64
 data-limit acc = if acc.lim < 2147483647 then acc.lim else 2147483647

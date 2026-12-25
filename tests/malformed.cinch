@@ -101,6 +101,21 @@ int32-under lim =
 int32-share: Bool
 int32-share = eq-i64 (int32-under 4008) 1000 && eq-i64 (int32-under 4003) -1
 
+-- | Why a chunk of `n` levels is refused, its column repeated or not, under a limit of 2^62 bytes.
+many-levels: I64 -> I64 -> String
+many-levels n maxrep =
+  let cm = ColMeta { cptype = 1, codec = 0, nvalues = n, uncompressed = 0, compressed = 0, data-offset = 4, dict-offset = -1, elsewhere = "" } in
+  case read-chunk (wrapping-shl-i64 1 62) (data-bytes/new 20) cm 1 0 maxrep maxrep of
+    Err e -> e
+    Ok _ -> ""
+
+-- | A repeated column's levels are at most what a list's 32-bit offsets count.
+offsets-reach: Bool
+offsets-reach =
+  many-levels 2147483648 1 == "column chunk holds more levels than 32-bit offsets count"
+    && many-levels 2147483647 1 == "column chunk ends after 0 of 2147483647"
+    && many-levels 2147483648 0 == "column chunk ends after 0 of 2147483648"
+
 -- | A boolean, a byte array, and fixed-length ones of 1, 4 and 16 bytes.
 shares: Bool
 shares =
@@ -160,6 +175,7 @@ cases =
   , ("PLAIN values whose size passes 64 bits", plain-wraps)
   , ("int32 values against a limit", int32-share)
   , ("the bytes a value counts for", shares)
+  , ("levels past a list's offsets", offsets-reach)
   , ("structs nested 40 deep", nested)
   , ("a footer list of 2,000,000 elements", long-list)
   ]
@@ -168,6 +184,6 @@ main: [IO] Int
 main = do
   bad <- failed cases 0
   if bad == 0 then do
-      _ <- say "14 of 14 malformed-input cases hold"
+      _ <- say "15 of 15 malformed-input cases hold"
       0
     else 1

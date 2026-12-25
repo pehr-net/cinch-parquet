@@ -3,7 +3,9 @@
 -- form `conformance/run.py` prints pyarrow's reading of the same file, so the
 -- two compare as text.
 --
---   pqread PATH
+--   pqread PATH [least|most BYTES]
+--
+-- `least` lowers the least limit on a buffer, `most` gives the limit itself (parquet/read).
 --
 -- Output: one line `field NAME: TYPE` per top-level field, with TYPE as
 -- pyarrow writes it; `rows N`; then per column `column NAME` and a line per
@@ -25,7 +27,8 @@ import data/list (foldl, map)
 import data/string as string
 import effect/process as process
 import parquet/load (slurp)
-import parquet/read (read-parquet)
+import parquet/read (default-limit, read-parquet-least, read-parquet-limit)
+import text/strconv (atoi)
 
 say: String -> [IO] Unit
 say s = ioWrite (string/to-bytes (string/concat s "\n"))
@@ -195,17 +198,28 @@ main: [IO] Int
 main = do
   words <- process/args
   case words of
-    Ok (Cons path Nil) -> do
-      got <- slurp path
-      case got of
-        None -> do
-          _ <- say "error the file could not be read"
-          2
-        Some file -> case read-parquet file of
-          Err e -> do
-            _ <- say (string/concat "error " e)
-            2
-          Ok t -> do
-            _ <- ioWrite (dump t)
-            0
+    Ok (Cons path Nil) -> show path (read-parquet-least default-limit)
+    Ok (Cons path (Cons "least" (Cons n Nil))) -> under path read-parquet-least n
+    Ok (Cons path (Cons "most" (Cons n Nil))) -> under path read-parquet-limit n
     _ -> 64
+
+-- | The file read by `reader` with the limit `n` states.
+under: String -> (I64 -> Bytes -> Result String Table) -> String -> [IO] Int
+under path reader n = case atoi n of
+  Err _ -> 64
+  Ok lim -> show path (reader lim)
+
+show: String -> (Bytes -> Result String Table) -> [IO] Int
+show path reader = do
+  got <- slurp path
+  case got of
+    None -> do
+      _ <- say "error the file could not be read"
+      2
+    Some file -> case reader file of
+      Err e -> do
+        _ <- say (string/concat "error " e)
+        2
+      Ok t -> do
+        _ <- ioWrite (dump t)
+        0

@@ -14,7 +14,7 @@ import effect/process as process
 import parquet/column (Leaf)
 import parquet/load (slurp)
 import parquet/meta (RowGroup)
-import parquet/read (default-limit, parse-file, Parsed, read-leaves)
+import parquet/read (default-limit, Limit, parse-file, Parsed, read-leaves)
 
 say: String -> [IO] Unit
 say s = ioWrite (string/to-bytes (string/concat s "\n"))
@@ -40,7 +40,7 @@ tally all ls n bad = case ls of
 groups: Bytes -> Parsed -> List RowGroup -> I64 -> I64 -> Result String (I64, I64)
 groups file p gs n bad = case gs of
   Nil -> Ok (n, bad)
-  Cons g rest -> case read-leaves default-limit file p.pleaves g.columns Nil of
+  Cons g rest -> case read-leaves (Limit { least = default-limit, times = 0 }) file p.pleaves g.columns Nil of
     Err e -> Err e
     Ok ls -> case tally ls ls n bad of
       (n2, bad2) -> groups file p rest n2 bad2
