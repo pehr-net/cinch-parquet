@@ -16,7 +16,7 @@ projects, or the Cinch project. Where this reader and the format disagree, the b
 
 ## What works
 
-The conformance and proof results below are of one commit, `3d61fee`, on Cinch `dd48b4847` with no
+The conformance and proof results below are of one commit, `c49243c`, on Cinch `dd48b4847` with no
 patches (2026-12-25). The speed figures are older, and say of what. Not checked: files from
 writers beyond those named, fuzzing, and memory for all of a file's buffers together.
 
