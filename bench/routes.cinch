@@ -13,7 +13,7 @@
 import route/held (failed-i64, Held, held-ok, release, with-bytes, with-text)
 import route/py (py-bool, py-bytes)
 
-export Hold, held-label, held-file, with-held, pyarrow-ready, rs-read, rs-pages, py-read
+export Hold, held-label, held-file, with-held, pyarrow-ready, rs-read, rs-pages, py-read, py-read-checked
 
 -- The crate, by the `crates` route.
 foreign import ccall "bytes::Bytes::copy_from_slice" bytes-of: Held -> [IO] Held
@@ -25,6 +25,7 @@ foreign import ccall "py:importlib.import_module" import-module: Held -> [IO] He
 foreign import ccall "py:pyarrow.BufferReader" buffer-reader: Held -> [IO] Held
 foreign import ccall "py:pyarrow.parquet.ParquetFile" parquet-file: Held -> [IO] Held
 foreign import ccall "py:.read(use_threads=)" file-read: Held -> Held -> [IO] Held
+foreign import ccall "py:.validate(full=)" validate: Held -> Held -> [IO] Held
 foreign import ccall "py:.num_rows" num-rows: Held -> [IO] I64
 foreign import ccall "py:.num_columns" num-columns: Held -> [IO] I64
 foreign import ccall "py:.column" column: Held -> I64 -> [IO] Held
@@ -75,7 +76,24 @@ rs-pages h = case h of Hold l f r p -> crate-pages r
 
 -- | pyarrow's read of a held file, single-threaded: the table's values less its nulls.
 py-read: Hold -> [IO] I64
-py-read h = case h of
+py-read h = py-table False h
+
+-- | `py-read`, and pyarrow's full check of the table: its offsets, and that its text is UTF-8.
+py-read-checked: Hold -> [IO] I64
+py-read-checked h = py-table True h
+
+-- | Whether the table passes pyarrow's full check, which returns None or raises.
+sound: Held -> [IO] Bool
+sound table = do
+  yes <- py-bool True
+  got <- validate table yes
+  ok <- held-ok got
+  _ <- release got
+  _ <- release yes
+  ok
+
+py-table: Bool -> Hold -> [IO] I64
+py-table checked h = case h of
   Hold l f r p -> do
     reader <- buffer-reader p
     pf <- parquet-file reader
@@ -84,11 +102,12 @@ py-read h = case h of
     rows <- num-rows table
     cols <- num-columns table
     nulls <- nulls-of table 0 cols 0
+    good <- if checked then sound table else True
     _ <- release no
     _ <- release table
     _ <- release pf
     _ <- release reader
-    if rows < 0 || cols < 0 || nulls < 0 then failed-i64
+    if not good || rows < 0 || cols < 0 || nulls < 0 then failed-i64
       else wrapping-sub-i64 (wrapping-mul-i64 rows cols) nulls
 
 #[diverges]

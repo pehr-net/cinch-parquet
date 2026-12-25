@@ -8,13 +8,16 @@
 --
 -- Each file is read into memory once, before the rounds, and held once on each side
 -- (bench/routes.cinch); every library reads those bytes, and no timed call copies them.
--- Two workloads per file, each a call per library per round, timed around that one call by
+-- Three workloads per file, each a call per library per round, timed around that one call by
 -- portbench's clocks (competitors/src/clocks.rs): the wall clock, the calling thread's CPU time
 -- and the whole process's. No library pays process start-up:
 --
 --   read/NAME   the file read into an Arrow table, one record batch per row group. The
 --               answer adds, over every batch and top-level column, its length less its
---               nulls. pyarrow too, through `ParquetFile.read`, single-threaded.
+--               nulls. pyarrow too, through `ParquetFile.read`, single-threaded, and then
+--               `Table.validate(full=True)`, so that every library checks text and offsets.
+--   quick/NAME  the same with each library's quickest reading: pyarrow without that check.
+--               The other two have no quicker one.
 --   pages/NAME  every page of every column chunk decompressed and nothing decoded
 --               (bench/pages); the answer is the bytes the pages make. pyarrow has no
 --               page-level API, so only this library and the crate run it.
@@ -28,7 +31,7 @@
 
 import arrow/array (ArrowArray, Batch)
 import bench/pages (decompress-file)
-import bench/routes (held-file, held-label, Hold, py-read, pyarrow-ready, rs-pages, rs-read, with-held)
+import bench/routes (held-file, held-label, Hold, py-read, py-read-checked, pyarrow-ready, rs-pages, rs-read, with-held)
 import data/list (foldr)
 import data/nat as nat
 import data/string as string
@@ -69,6 +72,10 @@ one workload name h =
   if workload == "read" then
     (if name == "cinch-parquet" then cinch-read (held-file h)
       else if name == "parquet-rs" then rs-read h
+      else py-read-checked h)
+  else if workload == "quick" then
+    (if name == "cinch-parquet" then cinch-read (held-file h)
+      else if name == "parquet-rs" then rs-read h
       else py-read h)
   else (if name == "cinch-parquet" then decompress-file (held-file h) else rs-pages h)
 
@@ -96,6 +103,9 @@ files hs = case hs of
     _ <- timed "read" "cinch-parquet" h
     _ <- timed "read" "parquet-rs" h
     _ <- timed "read" "pyarrow" h
+    _ <- timed "quick" "cinch-parquet" h
+    _ <- timed "quick" "parquet-rs" h
+    _ <- timed "quick" "pyarrow" h
     _ <- timed "pages" "cinch-parquet" h
     _ <- timed "pages" "parquet-rs" h
     files rest

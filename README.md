@@ -32,6 +32,7 @@ writers beyond those named, fuzzing, and memory for all of a file's buffers toge
 | LZO, Brotli, BIT_PACKED levels, encrypted footers and columns | Refused with an error naming what stopped it | No reference here reads a file that needs one |
 | Writer: flat columns (booleans, integers of 8 to 64 bits, floats, date32, timestamps, strings, binaries), nullable or not, PLAIN values and RLE definition levels, one page per column chunk and one row group per batch; uncompressed, Snappy, gzip, LZ4 raw | Written | pyarrow reads every written file as it reads the original (below) |
 | Writer: nested types, decimals, half floats, dictionary and delta encodings, several pages a chunk, statistics; Zstandard | Next | Zstandard waits for a sound compressor: other decoders refuse frames from the one in Cinch's standard library (friction 49) |
+| Reader: text is valid UTF-8, or the file is refused | Written | Four crafted files, each beside a well-formed twin ("Malformed files and limits") |
 | Reader: a limit on a whole read, as an option | Later | Today's limit is of one buffer, so a file of many small chunks can take many times it ("Malformed files and limits") |
 | Benchmarks against the `parquet` crate and pyarrow | Written | "Speed" |
 
@@ -157,7 +158,10 @@ since the standard library's gzip takes seconds for each. Every library reads th
 memory.
 
 - **read/CODEC**: the file read into Arrow, one record batch per row group; the answer adds
-  each column's length less its nulls. On the uncompressed file this is decoding alone.
+  each column's length less its nulls. On the uncompressed file this is decoding alone. pyarrow's
+  table is then checked in full (`validate(full=True)`), so that all three check text and offsets.
+- **quick/CODEC**: the same with pyarrow left as `ParquetFile.read` leaves it, which checks no
+  text. This reader and the crate have no quicker reading, so theirs is the one above.
 - **pages/CODEC**: every page decompressed and nothing decoded; the answer is the bytes the
   pages make. pyarrow has no page-level API, so only this reader and the crate run it.
 
@@ -165,8 +169,8 @@ None of the three has a reader that trusts a file, but they do not check the sam
 (`bench/checks.json`, read in each one's source at the version timed), so the `read` figures
 below are not yet an equal comparison, and the difference favours this reader:
 
-- **UTF-8**: the crate checks that text columns hold valid UTF-8. pyarrow does not, and nor did
-  this reader at the commit timed (`141838243`); it does now.
+- **UTF-8**: the crate checks that text columns hold valid UTF-8. pyarrow does so only
+  when asked, and nor did this reader at the commit timed (`141838243`); it does now.
 - **Levels and rows**: pyarrow checks that no level is above its column's maximum, and both others
   check that a repeated column starts at a row and that the columns are equally long. The commit
   timed checked none of these; the reader has since gained all three.
@@ -175,7 +179,8 @@ below are not yet an equal comparison, and the difference favours this reader:
   checksums: the crate's `crc` feature is off here, and pyarrow's check is off by default.
 
 What these checks cost has not been measured. The next record will be of a reader that checks UTF-8
-as the crate does, against the crate built with `simdutf8`, its default, which the record below lacks. The `pages` cases check alike, but for the stated size of an uncompressed page,
+as the crate does, against pyarrow with its full check and the crate built with
+`simdutf8`, its default, neither of which the record below has. The `pages` cases check alike, but for the stated size of an uncompressed page,
 which only this reader compares. The codecs are each library's own: Cinch's standard library here,
 snap, flate2 over zlib-rs, lz4_flex and the zstd C library in the crate, Arrow C++'s in pyarrow.
 
@@ -234,6 +239,14 @@ What each checks of its input:
 - `pages:gzip`, parquet-rs: lengths, decompressed size, gzip checksum (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page)
 - `pages:lz4`, cinch-parquet: lengths, decompressed size, gzip checksum (read in the source, bench/pages.cinch and parquet/codec.cinch at 141838243, the commit timed)
 - `pages:lz4`, parquet-rs: lengths, decompressed size, gzip checksum (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page)
+- `read/`, cinch-parquet: lengths, decompressed size, gzip checksum, level counts, level range, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, parquet/column.cinch, parquet/codec.cinch, parquet/assemble.cinch and parquet/read.cinch)
+- `read/`, parquet-rs: lengths, decompressed size, gzip checksum, level counts, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, src/column/reader.rs, src/arrow/array_reader, src/arrow/buffer/offset_buffer.rs)
+- `read/`, pyarrow: lengths, decompressed size, gzip checksum, level counts, level range, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, Arrow C++ 23.0.1: cpp/src/parquet/column_reader.cc, decoder.cc, arrow/reader.cc and arrow/reader_internal.cc; page_checksum_verification is off by default; validate(full=True): cpp/src/arrow/array/validate.cc)
+- `quick/`, cinch-parquet: lengths, decompressed size, gzip checksum, level counts, level range, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, parquet/column.cinch, parquet/codec.cinch, parquet/assemble.cinch and parquet/read.cinch)
+- `quick/`, parquet-rs: lengths, decompressed size, gzip checksum, level counts, dictionary indices, row starts, equal column lengths, UTF-8 (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, src/column/reader.rs, src/arrow/array_reader, src/arrow/buffer/offset_buffer.rs)
+- `quick/`, pyarrow: lengths, decompressed size, gzip checksum, level counts, level range, dictionary indices, row starts, equal column lengths (read in the source, Arrow C++ 23.0.1: cpp/src/parquet/column_reader.cc, decoder.cc, arrow/reader.cc and arrow/reader_internal.cc; page_checksum_verification is off by default)
+- `pages/`, cinch-parquet: lengths, decompressed size, gzip checksum (read in the source, bench/pages.cinch and parquet/codec.cinch)
+- `pages/`, parquet-rs: lengths, decompressed size, gzip checksum (read in the source, parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page)
 <!-- portbench:end patched -->
 
 Where the time goes, by callgrind on `profile.cinch` (one read of the uncompressed file):

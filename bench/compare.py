@@ -44,7 +44,7 @@ def implementations():
                        "build": record.cargo_profile(crates / "Cargo.toml"),
                        "via": "cinch-bindings' crates route, competitors/' read and pages"},
         "pyarrow": {"role": "python", "package": "pyarrow", "version": record.dist_version("pyarrow"),
-                    "via": "cinch-bindings' pypi route, CPython embedded; ParquetFile.read, use_threads=False"},
+                    "via": "cinch-bindings' pypi route, CPython embedded; ParquetFile.read, use_threads=False, and in read/ Table.validate(full=True)"},
     }
 
 
@@ -98,8 +98,11 @@ def main():
             notes="One table of 1,000,000 rows in row groups of 131,072 (bench/make.py: int64, nullable "
                   "int32, double, string, dictionary string, list<int32>), written by pyarrow once per codec; the "
                   "gzip file holds the first row group alone. read/CODEC reads the file from memory into Arrow, one "
-                  "batch per row group; the answer adds each column's length less its nulls. pages/CODEC decompresses "
+                  "batch per row group; the answer adds each column's length less its nulls. pyarrow's table is then "
+                  "checked with validate(full=True); quick/CODEC leaves that out. pages/CODEC decompresses "
                   "every page and decodes nothing; the answer is the bytes they make. pyarrow has no page-level API.")
+        # checks.json also describes the older record's cases (read:CODEC); this run's end their prefix in `/`.
+        ctx["checks"] = {case: said for case, said in ctx["checks"].items() if case.endswith("/")}
     # Launches cycle through the files, so a slow spell of the machine spreads over every case.
     samples = [s for launch in range(args.launches) for name, path in files
                for s in launched(args.exe, name, path, args.rounds, launch)]
