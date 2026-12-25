@@ -43,7 +43,8 @@ let batches = arrow::ipc::reader::FileReader::try_new(std::io::Cursor::new(ipc),
 ## Limits
 
 One call reads the whole file and gives the whole table: no choice of columns or row groups, and
-no streaming. LZO and Brotli pages, BIT_PACKED levels and encrypted files are refused. The
+no streaming. The library first offers room for four times the input and 256 bytes more; a table
+that needs more is read a second time, so such a file takes twice as long. LZO and Brotli pages, BIT_PACKED levels and encrypted files are refused. The
 built library is for Linux on x86-64.
 
 Not affiliated with or endorsed by the Apache Software Foundation, the Apache Parquet or Apache

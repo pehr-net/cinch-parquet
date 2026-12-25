@@ -11,7 +11,7 @@ refuses them by.
 
 A route case checks its answer by a hash, which says nothing of the values. So --judge runs PQIPC
 (pqipc.cinch) on each well-formed file, reads what it writes with pyarrow, and compares names,
-types and values with READ below. Only when every table is right does it write the lengths and
+types and values with READ below; a second run must write the same bytes. Only when every table is right does it write the lengths and
 hashes to OUT, to be kept as conformance/route-answers.json. A well-formed file with no answer
 there is left out of the cases."""
 import hashlib
@@ -105,6 +105,11 @@ def judge(pqipc, out):
                 wrong += 1
                 continue
             raw = written.read_bytes()
+            subprocess.run([pqipc, given, written], check=False)
+            if written.read_bytes() != raw:
+                print(f'WRONG {name}: two runs wrote different bytes')
+                wrong += 1
+                continue
             table = pa.ipc.open_file(pa.BufferReader(raw)).read_all()
             table.validate(full=True)
             got = [field(f.name, str(f.type), table.column(i).to_pylist()) for i, f in enumerate(table.schema)]
