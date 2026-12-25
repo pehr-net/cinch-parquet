@@ -20,21 +20,23 @@
 -- DELTA_BYTE_ARRAY (BYTE_ARRAY), BYTE_STREAM_SPLIT (fixed widths), ALP (FLOAT, DOUBLE). The
 -- deprecated BIT_PACKED levels are refused.
 --
--- Buffers are sized from the chunk's metadata before the first page (the
--- level count, the uncompressed size for byte-array data, which grows when a
--- DELTA_BYTE_ARRAY page's shared prefixes outrun it), and every page is
--- checked against them, so a page that claims more than its chunk is an error.
+-- The chunk's metadata says how much it decodes to, and is believed only so
+-- far: a buffer starts at that size or at a multiple of the chunk's stored
+-- bytes, whichever is less, and grows once a page has shown that it holds the
+-- values. Run-length coding lets a few bytes hold any number of values, so
+-- the caller also gives a limit in bytes, which no buffer passes; a chunk or
+-- page that would need more is an error.
 
 import data/bytes as bytes
 import data/list (count)
 import data/string as string
 import parquet/alp (alp-decode)
-import parquet/bytes (copy-into, grow, le32-at, le64-at, nat-of, set-le32, set-le64, slice, u8-at)
+import parquet/bytes (copy-into, fresh, grow, le32-at, le64-at, nat-of, set-le32, set-le64, slice, times-within, u8-at)
 import parquet/codec (codec-name, decompress)
 import parquet/meta (ColMeta, page-header, PageHeader)
-import parquet/rle (dbp-decode, rle-decode, unpack-bits)
+import parquet/rle (dbp-decode, dbp-holds, rle-decode, runs-hold, unpack-bits)
 
-export Leaf (..), read-chunk, phys-width, chunk-start, chunk-pages
+export Leaf (..), read-chunk, phys-width, chunk-start, chunk-pages, entry-pos, split-pos
 
 -- The loops below store with the bytes primitives directly, each under its own bound, rather
 -- than through parquet/bytes' `set-u8`, `set-le32` and `set-le64`: Stage 3 passes a `Bytes` to
@@ -43,12 +45,13 @@ export Leaf (..), read-chunk, phys-width, chunk-start, chunk-pages
 
 data Leaf = {
   lcount: I64, maxdef: I64, maxrep: I64, defs: Bytes, reps: Bytes,
-  nv: I64, width: I64, ptype: I64, vals: Bytes, offs: Bytes, data: Bytes
+  nv: I64, width: I64, ptype: I64, vals: Bytes, offs: Bytes, data: Bytes,
+  limit: I64
 }
 
 -- | The state of a chunk being read: levels written at 0, values at 8, data
--- bytes at 16. `adata` is replaced when it grows; the rest are filled in place.
-data Acc = { st: Bytes, adefs: Bytes, areps: Bytes, avals: Bytes, aoffs: Bytes, adata: Bytes }
+-- bytes at 16. The buffers are filled in place and replaced when they grow, none past `lim` bytes.
+data Acc = { lim: I64, st: Bytes, adefs: Bytes, areps: Bytes, avals: Bytes, aoffs: Bytes, adata: Bytes }
 
 nl: Acc -> I64
 nl a = le64-at a.st 0
@@ -66,14 +69,44 @@ phys-width ptype tlen =
     else if eq-i64 ptype 3 then 12 else if eq-i64 ptype 4 then 4 else if eq-i64 ptype 5 then 8
     else if eq-i64 ptype 7 then tlen else 0
 
-new-acc: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> Acc
-new-acc levels maxdef maxrep w values dsize =
-  Acc { st = bytes/new 24,
-        adefs = bytes/new (nat-of (if 0 < maxdef then levels else 0)),
-        areps = bytes/new (nat-of (if 0 < maxrep then levels else 0)),
-        avals = bytes/new (nat-of (wrapping-mul-i64 values w)),
-        aoffs = bytes/new (nat-of (if eq-i64 w 0 then wrapping-mul-i64 4 (wrapping-add-i64 values 1) else 0)),
-        adata = bytes/new (nat-of (if eq-i64 w 0 then dsize else 0)) }
+-- | Room for `levels` levels and `values` values, each buffer at most `first` bytes of it to
+-- begin with and none past `lim`. `dsize` is the room for byte arrays' bytes.
+new-acc: I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> Acc
+new-acc lim first levels maxdef maxrep w values dsize =
+  let room = \n -> fresh (if n < first then n else first) lim in
+  Acc { lim = lim, st = bytes/new 24,
+        adefs = room (if 0 < maxdef then levels else 0),
+        areps = room (if 0 < maxrep then levels else 0),
+        avals = room (wrapping-mul-i64 values w),
+        aoffs = room (if eq-i64 w 0 then wrapping-mul-i64 4 (wrapping-add-i64 values 1) else 0),
+        adata = room (if eq-i64 w 0 then dsize else 0) }
+
+-- | A chunk of `stored` bytes starts with room for 64 times that, and 65536 more.
+first-room: I64 -> I64
+first-room stored = wrapping-add-i64 65536 (wrapping-mul-i64 64 stored)
+
+-- | Whether `count` more values fit the buffers as they are.
+has-room: Acc -> I64 -> I64 -> Bool
+has-room acc w count =
+  let n = wrapping-add-i64 (nvals acc) count in
+  if eq-i64 w 0 then wrapping-mul-i64 4 (wrapping-add-i64 n 1) <= bytes/len-i64 acc.aoffs
+    else wrapping-mul-i64 n w <= bytes/len-i64 acc.avals
+
+-- | Whether `count` numbers of eight bytes are few enough beside a page's `stored` bytes to be
+-- given room before the page has shown that it holds them.
+modest: I64 -> I64 -> Bool
+modest count stored = wrapping-mul-i64 count 8 <= first-room stored
+
+-- | Room for `count` more values, once the page is known to hold them.
+values-room: Acc -> I64 -> I64 -> Acc
+values-room acc w count =
+  let at = nvals acc in
+  let need = wrapping-mul-i64 (wrapping-add-i64 at count) w in
+  let offs = if eq-i64 w 0 then wrapping-mul-i64 4 (wrapping-add-i64 (wrapping-add-i64 at count) 1) else 0 in
+  if has-room acc w count then acc
+    else Acc { lim = acc.lim, st = acc.st, adefs = acc.adefs, areps = acc.areps, adata = acc.adata,
+               avals = grow acc.avals (wrapping-mul-i64 at w) need acc.lim,
+               aoffs = grow acc.aoffs (if eq-i64 w 0 then wrapping-mul-i64 4 (wrapping-add-i64 at 1) else 0) offs acc.lim }
 
 -- | Bits a level up to `m` needs.
 bit-width: I64 -> I64
@@ -102,23 +135,27 @@ pages-of file end pos seen total acc k =
         if h.csize < 0 || next <= pos then reverse acc else pages-of file end next seen2 total (Cons (h, at) acc) (k - 1)
 
 -- | The column chunk `cm` of physical type `ptype` (width `tlen` when fixed)
--- with maximum levels `maxdef` and `maxrep`.
-read-chunk: Bytes -> ColMeta -> I64 -> I64 -> I64 -> I64 -> Result String Leaf
-read-chunk file cm ptype tlen maxdef maxrep =
+-- with maximum levels `maxdef` and `maxrep`, no buffer past `lim` bytes. Every value is given
+-- eight bytes of the limit, or its own width where that is more: what any step of the decoding
+-- needs for it.
+read-chunk: I64 -> Bytes -> ColMeta -> I64 -> I64 -> I64 -> I64 -> Result String Leaf
+read-chunk lim file cm ptype tlen maxdef maxrep =
   let w = phys-width ptype tlen in
   let total = cm.nvalues in
   let start = chunk-start cm in
-  if eq-i64 total 0 then Ok (Leaf { lcount = 0, maxdef = maxdef, maxrep = maxrep, defs = bytes/new 0, reps = bytes/new 0,
-                                   nv = 0, width = w, ptype = ptype, vals = bytes/new 0, offs = bytes/new 4, data = bytes/new 0 })
+  if eq-i64 ptype 7 && tlen < 1 then Err "FIXED_LEN_BYTE_ARRAY width below 1"
+    else if eq-i64 total 0 then Ok (Leaf { lcount = 0, maxdef = maxdef, maxrep = maxrep, defs = bytes/new 0, reps = bytes/new 0,
+                                   nv = 0, width = w, ptype = ptype, vals = bytes/new 0, offs = bytes/new 4, data = bytes/new 0, limit = lim })
     else if total < 0 || start < 4 || cm.compressed < 0 || wrapping-sub-i64 (bytes/len-i64 file) start < cm.compressed then Err "column chunk outside the file"
+    else if times-within (wrapping-add-i64 total 1) (if w < 8 then 8 else w) lim < 0 then Err (past-limit "column chunk" lim)
     else
-      let acc = new-acc total maxdef maxrep w total cm.uncompressed in
+      let acc = new-acc lim (first-room cm.compressed) total maxdef maxrep w total cm.uncompressed in
       case pages file cm.codec ptype w maxdef maxrep total (wrapping-add-i64 start cm.compressed) start acc None (nat-of (bytes/len-i64 file)) of
         Err e -> Err e
         Ok a ->
           if ne-i64 (nl a) total then Err (string/concat "column chunk ends after " (string/concat (string/from-i64 (nl a)) (string/concat " of " (string/from-i64 total))))
             else Ok (Leaf { lcount = total, maxdef = maxdef, maxrep = maxrep, defs = a.adefs, reps = a.areps,
-                            nv = nvals a, width = w, ptype = ptype, vals = a.avals, offs = a.aoffs, data = a.adata })
+                            nv = nvals a, width = w, ptype = ptype, vals = a.avals, offs = a.aoffs, data = a.adata, limit = lim })
 
 pages: Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> Acc -> Option Acc -> Nat -> Result String Acc
 pages file codec ptype w maxdef maxrep total end pos acc dict k =
@@ -129,11 +166,13 @@ pages file codec ptype w maxdef maxrep total end pos acc dict k =
       Some (h, at) ->
         let next = wrapping-add-i64 at h.csize in
         if h.csize < 0 || wrapping-sub-i64 (bytes/len-i64 file) at < h.csize then Err "page outside the file"
+          else if wrapping-sub-i64 acc.lim 8 < h.usize then Err (past-limit "page" acc.lim)
+          else if eq-i64 h.page-type 2 && times-within h.nvals (if 0 < w then w else 4) h.usize < 0 then Err "dictionary page holds fewer entries than it claims"
           else if eq-i64 h.page-type 2 then
             case decompress codec (slice file at h.csize) h.usize of
               None -> Err (string/concat "dictionary page does not decompress: " (codec-name codec))
               Some body ->
-                let d = new-acc 0 0 0 w h.nvals h.usize in
+                let d = new-acc acc.lim acc.lim 0 0 0 w h.nvals h.usize in
                 -- A dictionary page is PLAIN, whatever older writers label it (PLAIN_DICTIONARY).
                 case values d ptype w 0 body 0 h.usize h.nvals None of
                   Err e -> Err (string/concat "dictionary page: " e)
@@ -151,11 +190,19 @@ pages file codec ptype w maxdef maxrep total end pos acc dict k =
           else pages file codec ptype w maxdef maxrep total end next acc dict (k - 1)
 
 -- | Levels of one page into `dst` from slot `at`: `n` of them from the
--- hybrid in [p, end).
+-- hybrid in [p, end), none above `maxl`; only a maximum that is not all ones
+-- leaves room in its bits for one that is.
 levels: Bytes -> I64 -> I64 -> I64 -> I64 -> Bytes -> I64 -> Bool
 levels body p end maxl n dst at =
   if p < 0 || end < p || bytes/len-i64 body < end then False
-    else eq-i64 (rle-decode body p end (bit-width maxl) n dst at 1) n
+    else eq-i64 (rle-decode body p end (bit-width maxl) n dst at 1) n && (eq-i64 (bit-and-i64 maxl (wrapping-add-i64 maxl 1)) 0 || none-above dst maxl at (nat-of n))
+
+-- | None of the `k` levels from `i` is above `maxl`.
+none-above: Bytes -> I64 -> I64 -> Nat -> Bool
+none-above levs maxl i k =
+  if k == 0 then True
+    else if maxl < u8-at levs i then False
+    else none-above levs maxl (wrapping-add-i64 i 1) (k - 1)
 
 -- | How many of the `n` levels from `at` are `maxdef`: the page's values.
 present: Bytes -> I64 -> I64 -> I64 -> I64 -> Nat -> I64
@@ -174,41 +221,60 @@ present defs maxdef at i acc k =
         else present defs maxdef at (wrapping-add-i64 i 1)
           (if eq-i64 (u8-at defs j) maxdef then wrapping-add-i64 acc 1 else acc) (k - 1)
 
-page-v1: Acc -> Bytes -> PageHeader -> I64 -> I64 -> I64 -> I64 -> I64 -> Option Acc -> Result String Acc
-page-v1 acc body h ptype w maxdef maxrep total dict =
-  let n = h.nvals in
+-- | One page's `n` levels appended, the repetition levels from [rp, re) of `body` and the
+-- definition levels from [dp, de); None when they do not decode. Room is made for them only
+-- after the page has shown that it holds them.
+page-levels: Acc -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> Option Acc
+page-levels acc body rp re dp de maxdef maxrep n =
   let at = nl acc in
-  let len = bytes/len-i64 body in
+  let need = wrapping-add-i64 at n in
+  let fits = (maxdef <= 0 || need <= bytes/len-i64 acc.adefs) && (maxrep <= 0 || need <= bytes/len-i64 acc.areps) in
+  let held = fits || ((maxdef <= 0 || levels-held body dp de maxdef n) && (maxrep <= 0 || levels-held body rp re maxrep n)) in
+  if not held then None
+    else
+      let defs = if maxdef <= 0 then acc.adefs else grow acc.adefs at need acc.lim in
+      let reps = if maxrep <= 0 then acc.areps else grow acc.areps at need acc.lim in
+      if (maxrep <= 0 || levels body rp re maxrep n reps at) && (maxdef <= 0 || levels body dp de maxdef n defs at) then
+          Some (if fits then acc
+                  else Acc { lim = acc.lim, st = acc.st, adefs = defs, areps = reps, avals = acc.avals, aoffs = acc.aoffs, adata = acc.adata })
+        else None
+
+-- | Whether [p, end) of `body` holds `n` levels of at most `maxl`.
+levels-held: Bytes -> I64 -> I64 -> I64 -> I64 -> Bool
+levels-held body p end maxl n = 0 <= p && p <= end && end <= bytes/len-i64 body && runs-hold body p end (bit-width maxl) n
+
+page-v1: Acc -> Bytes -> PageHeader -> I64 -> I64 -> I64 -> I64 -> I64 -> Option Acc -> Result String Acc
+page-v1 acc0 body h ptype w maxdef maxrep total dict =
+  let n = h.nvals in
+  let at = nl acc0 in
   if n < 0 || wrapping-sub-i64 total at < n then Err "data page holds more levels than its chunk"
     else
       let rlen = if 0 < maxrep then le32-at body 0 else 0 in
       let p1 = if 0 < maxrep then wrapping-add-i64 4 rlen else 0 in
-      let reps-ok = if 0 < maxrep then levels body 4 p1 maxrep n acc.areps at else True in
       let dlen = if 0 < maxdef then le32-at body p1 else 0 in
       let p2 = if 0 < maxdef then wrapping-add-i64 (wrapping-add-i64 p1 4) dlen else p1 in
-      let defs-ok = if 0 < maxdef then levels body (wrapping-add-i64 p1 4) p2 maxdef n acc.adefs at else True in
-      if not reps-ok || not defs-ok then Err "levels do not decode"
-        else
+      case page-levels acc0 body 4 p1 (wrapping-add-i64 p1 4) p2 maxdef maxrep n of
+        None -> Err "levels do not decode"
+        Some acc ->
           let count = if 0 < maxdef then present acc.adefs maxdef at 0 0 (nat-of n) else n in
-          case values acc ptype w h.encoding body p2 len count dict of
+          case values acc ptype w h.encoding body p2 (bytes/len-i64 body) count dict of
             Err e -> Err e
             Ok a ->
               let _ = set-le64 a.st 0 (wrapping-add-i64 at n) in
               Ok a
 
 page-v2: Acc -> Bytes -> I64 -> PageHeader -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> Option Acc -> Result String Acc
-page-v2 acc file pos h codec ptype w maxdef maxrep total dict =
+page-v2 acc0 file pos h codec ptype w maxdef maxrep total dict =
   let n = h.nvals in
-  let at = nl acc in
+  let at = nl acc0 in
   let lv = wrapping-add-i64 h.rep-len h.def-len in
   if n < 0 || wrapping-sub-i64 total at < n then Err "data page holds more levels than its chunk"
-    else if h.rep-len < 0 || h.def-len < 0 || h.csize < lv || h.usize < lv then Err "page v2 level lengths exceed the page"
+    else if h.rep-len < 0 || h.def-len < 0 || h.csize < h.rep-len || wrapping-sub-i64 h.csize h.rep-len < h.def-len || h.usize < lv then Err "page v2 level lengths exceed the page"
     else
       let raw = slice file pos lv in
-      let reps-ok = if 0 < maxrep then levels raw 0 h.rep-len maxrep n acc.areps at else True in
-      let defs-ok = if 0 < maxdef then levels raw h.rep-len lv maxdef n acc.adefs at else True in
-      if not reps-ok || not defs-ok then Err "levels do not decode"
-        else
+      case page-levels acc0 raw 0 h.rep-len h.rep-len lv maxdef maxrep n of
+        None -> Err "levels do not decode"
+        Some acc ->
           let stored = slice file (wrapping-add-i64 pos lv) (wrapping-sub-i64 h.csize lv) in
           let size = wrapping-sub-i64 h.usize lv in
           let body = if h.v2-compressed && 0 < size then decompress codec stored size else (if eq-i64 (bytes/len-i64 stored) size then Some stored else None) in
@@ -238,28 +304,41 @@ values acc ptype w enc body p end count dict =
       let len = le32-at body p in
       let q = wrapping-add-i64 p 4 in
       if wrapping-sub-i64 end q < len then Err "RLE values outside the page"
-        else if eq-i64 (rle-decode body q (wrapping-add-i64 q len) 1 count acc.avals at 1) count then advance acc count
-        else Err "RLE booleans do not decode"
+        else if not (has-room acc w count || runs-hold body q (wrapping-add-i64 q len) 1 count) then Err "RLE booleans do not decode"
+        else
+          let a = values-room acc w count in
+          if eq-i64 (rle-decode body q (wrapping-add-i64 q len) 1 count a.avals at 1) count then advance a count
+            else Err "RLE booleans do not decode"
     else if eq-i64 enc 5 && (eq-i64 ptype 1 || eq-i64 ptype 2) then
-      if eq-i64 (pair-a (dbp-decode body p end acc.avals at w count)) count then advance acc count
-        else Err "DELTA_BINARY_PACKED values do not decode"
+      if not (has-room acc w count || dbp-holds body p end count) then Err "DELTA_BINARY_PACKED values do not decode"
+        else
+          let a = values-room acc w count in
+          if eq-i64 (pair-a (dbp-decode body p end a.avals at w count)) count then advance a count
+            else Err "DELTA_BINARY_PACKED values do not decode"
     else if eq-i64 enc 6 && eq-i64 ptype 6 then delta-length acc body p end count
     else if eq-i64 enc 7 && eq-i64 ptype 6 then delta-bytes acc body p end count
     else if eq-i64 enc 7 && eq-i64 ptype 7 then
       -- FIXED_LEN_BYTE_ARRAY: decoded as byte arrays, then each must be `w` bytes.
-      case delta-bytes (new-acc 0 0 0 0 count (wrapping-mul-i64 count w)) body p end count of
+      case delta-bytes (new-acc acc.lim (first-room (wrapping-sub-i64 end p)) 0 0 0 0 count (wrapping-mul-i64 count w)) body p end count of
         Err e -> Err e
         Ok t ->
-          if fixed-from t w acc.avals at 0 (nat-of count) then advance acc count
+          let a = values-room acc w count in
+          if fixed-from t w a.avals at 0 (nat-of count) then advance a count
             else Err "DELTA_BYTE_ARRAY value of the wrong length for its fixed width"
     else if eq-i64 enc 9 && 0 < w && ne-i64 ptype 0 then
-      if wrapping-sub-i64 end p < wrapping-mul-i64 count w then Err "BYTE_STREAM_SPLIT values outside the page"
+      if times-within count w (wrapping-sub-i64 end p) < 0 then Err "BYTE_STREAM_SPLIT values outside the page"
         else
-          let _ = unsplit body p count acc.avals (wrapping-mul-i64 at w) w 0 (nat-of count) in
-          advance acc count
-    else if eq-i64 enc 10 && (eq-i64 ptype 4 || eq-i64 ptype 5) then (case alp-decode body p end acc.avals at w count of
-      Err e -> Err e
-      Ok _ -> advance acc count)
+          let a = values-room acc w count in
+          let _ = unsplit body p count a.avals (wrapping-mul-i64 at w) w 0 (nat-of count) in
+          advance a count
+    else if eq-i64 enc 10 && (eq-i64 ptype 4 || eq-i64 ptype 5) then
+      -- A vector holds at most 32768 values and has an offset of 4 bytes.
+      if wrapping-shr-i64 (wrapping-sub-i64 end p) 2 <= wrapping-shr-i64 (wrapping-sub-i64 count 1) 15 then Err "ALP offsets outside the page"
+        else
+          let a = values-room acc w count in
+          (case alp-decode body p end a.avals at w count of
+            Err e -> Err e
+            Ok _ -> advance a count)
     else Err (string/concat "encoding not supported: " (string/concat (string/from-i64 enc) (string/concat " for physical type " (string/from-i64 ptype))))
 
 pair-a: (I64, I64) -> I64
@@ -270,6 +349,18 @@ pair-b: (I64, I64) -> I64
 pair-b p = case p of
   (_, y) -> y
 
+-- | The most bytes a chunk's byte arrays may add up to: the limit, or what their offsets, like
+-- Arrow's, can state in 32 bits.
+data-limit: Acc -> I64
+data-limit acc = if acc.lim < 2147483647 then acc.lim else 2147483647
+
+-- | Whether `more` bytes, 0 or more, still fit after the chunk's byte arrays so far.
+data-fits: Acc -> I64 -> Bool
+data-fits acc more = more <= wrapping-sub-i64 (data-limit acc) (nd acc)
+
+past-limit: String -> I64 -> String
+past-limit what lim = string/concat what (string/concat " passes the limit of " (string/concat (string/from-i64 lim) " bytes"))
+
 advance: Acc -> I64 -> Result String Acc
 advance acc count =
   let _ = set-le64 acc.st 8 (wrapping-add-i64 (nvals acc) count) in
@@ -279,15 +370,18 @@ plain: Acc -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Result String Acc
 plain acc ptype w body p end count =
   let at = nvals acc in
   if eq-i64 ptype 0 then
-      if wrapping-sub-i64 end p < wrapping-shr-i64 (wrapping-add-i64 count 7) 3 then Err "PLAIN booleans outside the page"
+      if wrapping-sub-i64 end p < wrapping-add-i64 (wrapping-shr-i64 count 3) (if eq-i64 (bit-and-i64 count 7) 0 then 0 else 1) then Err "PLAIN booleans outside the page"
         else
-          let _ = unpack-bits body p 1 acc.avals at 1 count in
-          advance acc count
+          let a = values-room acc w count in
+          let _ = unpack-bits body p 1 a.avals at 1 count in
+          advance a count
     else if 0 < w then
-      let size = wrapping-mul-i64 count w in
-      if wrapping-sub-i64 end p < size then Err "PLAIN values outside the page"
-        else if copy-into acc.avals (wrapping-mul-i64 at w) body p size then advance acc count
-        else Err "PLAIN values exceed the column chunk"
+      let size = times-within count w (wrapping-sub-i64 end p) in
+      if size < 0 then Err "PLAIN values outside the page"
+        else
+          let a = values-room acc w count in
+          if copy-into a.avals (wrapping-mul-i64 at w) body p size then advance a count
+            else Err "PLAIN values exceed the column chunk"
     else plain-strings acc body p end 0 count (nat-of count)
 
 -- | Append `len` bytes of `src` from `s` as value `j` after the current ones.
@@ -295,22 +389,24 @@ push-value: Acc -> Bytes -> I64 -> I64 -> I64 -> Acc
 push-value acc src s len j =
   let used = nd acc in
   let need = wrapping-add-i64 used len in
-  let buf = grow acc.adata used need in
+  let buf = grow acc.adata used need (data-limit acc) in
   let _ = copy-into buf used src s len in
   let _ = set-le64 acc.st 16 need in
   let _ = set-le32 acc.aoffs (wrapping-mul-i64 4 (wrapping-add-i64 (wrapping-add-i64 (nvals acc) j) 1)) need in
   if eq-i64 (bytes/len-i64 buf) (bytes/len-i64 acc.adata) then acc
-    else Acc { st = acc.st, adefs = acc.adefs, areps = acc.areps, avals = acc.avals, aoffs = acc.aoffs, adata = buf }
+    else Acc { lim = acc.lim, st = acc.st, adefs = acc.adefs, areps = acc.areps, avals = acc.avals, aoffs = acc.aoffs, adata = buf }
 
 -- | PLAIN byte arrays: one pass checks every length and adds them up, so the data grows
 -- once; a second copies the values and writes their offsets.
 plain-strings: Acc -> Bytes -> I64 -> I64 -> I64 -> I64 -> Nat -> Result String Acc
-plain-strings acc body p end j count k =
+plain-strings acc0 body p end j count k =
   let total = plain-total body p end 0 k in
   if total < 0 then Err "PLAIN byte array outside the page"
+    else if not (data-fits acc0 total) then Err (past-limit "byte-array data" (data-limit acc0))
     else
+      let acc = values-room acc0 0 count in
       let used = nd acc in
-      let buf = grow acc.adata used (wrapping-add-i64 used total) in
+      let buf = grow acc.adata used (wrapping-add-i64 used total) (data-limit acc) in
       let o = wrapping-mul-i64 4 (wrapping-add-i64 (nvals acc) 1) in
       let fin = plain-copy buf used body p acc.aoffs o k in
       let _ = set-le64 acc.st 16 fin in
@@ -356,18 +452,26 @@ plain-copy buf pos body p offs o k =
 with-data: Acc -> Bytes -> Acc
 with-data acc buf =
   if eq-i64 (bytes/len-i64 buf) (bytes/len-i64 acc.adata) then acc
-    else Acc { st = acc.st, adefs = acc.adefs, areps = acc.areps, avals = acc.avals, aoffs = acc.aoffs, adata = buf }
+    else Acc { lim = acc.lim, st = acc.st, adefs = acc.adefs, areps = acc.areps, avals = acc.avals, aoffs = acc.aoffs, adata = buf }
 
 dictionary: Acc -> I64 -> Acc -> Bytes -> I64 -> I64 -> I64 -> Result String Acc
 dictionary acc w d body p end count =
   let bw = u8-at body p in
-  let idx = bytes/new (nat-of (wrapping-mul-i64 4 count)) in
   if wrapping-sub-i64 end p < 1 || 32 < bw then Err "dictionary indices' bit width"
-    else if ne-i64 (rle-decode body (wrapping-add-i64 p 1) end bw count idx 0 4) count then Err "dictionary indices do not decode"
-    else if 0 < w then
-      if gather-fixed acc.avals (nvals acc) w d.avals (nvals d) idx 0 (nat-of count) then advance acc count
-        else Err "dictionary index out of range"
-    else gather-strings acc d (nvals d) idx 0 count (nat-of count)
+    else if not (modest count (wrapping-sub-i64 end p) || runs-hold body (wrapping-add-i64 p 1) end bw count) then Err "dictionary indices do not decode"
+    else
+      let idx = fresh (wrapping-mul-i64 4 count) acc.lim in
+      if ne-i64 (rle-decode body (wrapping-add-i64 p 1) end bw count idx 0 4) count then Err "dictionary indices do not decode"
+      else if 0 < w then
+        let a = values-room acc w count in
+        if gather-fixed a.avals (nvals acc) w d.avals (nvals d) idx 0 (nat-of count) then advance a count
+          else Err "dictionary index out of range"
+      else gather-strings acc d (nvals d) idx 0 count (nat-of count)
+
+-- | Where entry `i` of a dictionary of `w`-byte values starts.
+#[inline(always)]
+entry-pos: I64 -> I64 -> I64
+entry-pos i w = wrapping-mul-i64 i w
 
 gather-fixed: Bytes -> I64 -> I64 -> Bytes -> I64 -> Bytes -> I64 -> Nat -> Bool
 gather-fixed out at w dv dn idx j k =
@@ -385,7 +489,7 @@ gather-le32 out o dv dn idx q k =
         else
           -- inline store, friction 43: back to the helper once patched
           let put-i = o in
-          let put-v = (le32-at dv (wrapping-mul-i64 i 4)) in
+          let put-v = (le32-at dv (entry-pos i 4)) in
           let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (bytes/len-i64 out) 4 then bytes/store-le32-at out put-i (wrapping-i64-to-u32 put-v) else () in
           gather-le32 out (wrapping-add-i64 o 4) dv dn idx (wrapping-add-i64 q 4) (k - 1)
 
@@ -395,7 +499,7 @@ gather-le64 out o dv dn idx q k =
     else
       let ni = bytes/len-i64 idx in
       let i = if 0 <= q && q <= wrapping-sub-i64 ni 4 then u32-to-i64 (bytes/load-le32-at idx q) else dn in
-      let at = wrapping-mul-i64 i 8 in
+      let at = entry-pos i 8 in
       let nd = bytes/len-i64 dv in
       let no = bytes/len-i64 out in
       if dn <= i || at < 0 || wrapping-sub-i64 nd 8 < at || o < 0 || wrapping-sub-i64 no 8 < o then False
@@ -409,18 +513,20 @@ gather-any out at w dv dn idx j k =
     else
       let i = le32-at idx (wrapping-mul-i64 4 j) in
       if dn <= i then False
-        else if copy-into out (wrapping-mul-i64 (wrapping-add-i64 at j) w) dv (wrapping-mul-i64 i w) w then
+        else if copy-into out (wrapping-mul-i64 (wrapping-add-i64 at j) w) dv (entry-pos i w) w then
           gather-any out at w dv dn idx (wrapping-add-i64 j 1) (k - 1)
         else False
 
 -- | Byte-array dictionary entries, in two passes as `plain-strings`.
 gather-strings: Acc -> Acc -> I64 -> Bytes -> I64 -> I64 -> Nat -> Result String Acc
-gather-strings acc d dn idx j count k =
+gather-strings acc0 d dn idx j count k =
   let total = gather-total d.aoffs dn idx 0 0 k in
   if total < 0 then Err "dictionary index out of range"
+    else if not (data-fits acc0 total) then Err (past-limit "byte-array data" (data-limit acc0))
     else
+      let acc = values-room acc0 0 count in
       let used = nd acc in
-      let buf = grow acc.adata used (wrapping-add-i64 used total) in
+      let buf = grow acc.adata used (wrapping-add-i64 used total) (data-limit acc) in
       let o = wrapping-mul-i64 4 (wrapping-add-i64 (nvals acc) 1) in
       let fin = gather-copy buf used d.aoffs d.adata idx acc.aoffs o 0 k in
       let _ = set-le64 acc.st 16 fin in
@@ -468,10 +574,12 @@ gather-copy buf pos doffs ddata idx offs o q k =
 -- | DELTA_LENGTH_BYTE_ARRAY: the lengths, DELTA_BINARY_PACKED, then the bytes.
 delta-length: Acc -> Bytes -> I64 -> I64 -> I64 -> Result String Acc
 delta-length acc body p end count =
-  let lens = bytes/new (nat-of (wrapping-mul-i64 8 count)) in
-  let r = dbp-decode body p end lens 0 8 count in
-  if ne-i64 (pair-a r) count || pair-b r < 0 then Err "DELTA_LENGTH_BYTE_ARRAY lengths do not decode"
-    else concat-values acc body (pair-b r) end lens 0 count (nat-of count)
+  if not (dbp-holds body p end count) then Err "DELTA_LENGTH_BYTE_ARRAY lengths do not decode"
+    else
+    let lens = fresh (wrapping-mul-i64 8 count) acc.lim in
+    let r = dbp-decode body p end lens 0 8 count in
+    if ne-i64 (pair-a r) count || pair-b r < 0 then Err "DELTA_LENGTH_BYTE_ARRAY lengths do not decode"
+      else concat-values (values-room acc 0 count) body (pair-b r) end lens 0 count (nat-of count)
 
 concat-values: Acc -> Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> Nat -> Result String Acc
 concat-values acc body q end lens j count k =
@@ -479,18 +587,21 @@ concat-values acc body q end lens j count k =
     else
       let len = le64-at lens (wrapping-mul-i64 8 j) in
       if len < 0 || wrapping-sub-i64 end q < len then Err "DELTA_LENGTH_BYTE_ARRAY bytes outside the page"
+        else if not (data-fits acc len) then Err (past-limit "byte-array data" (data-limit acc))
         else concat-values (push-value acc body q len j) body (wrapping-add-i64 q len) end lens (wrapping-add-i64 j 1) count (k - 1)
 
 -- | DELTA_BYTE_ARRAY: prefix lengths, suffix lengths, then the suffixes;
 -- each value is the previous one's prefix and its suffix.
 delta-bytes: Acc -> Bytes -> I64 -> I64 -> I64 -> Result String Acc
 delta-bytes acc body p end count =
-  let pre = bytes/new (nat-of (wrapping-mul-i64 8 count)) in
-  let suf = bytes/new (nat-of (wrapping-mul-i64 8 count)) in
-  let r1 = dbp-decode body p end pre 0 8 count in
-  let r2 = dbp-decode body (pair-b r1) end suf 0 8 count in
-  if ne-i64 (pair-a r1) count || pair-b r1 < 0 || ne-i64 (pair-a r2) count || pair-b r2 < 0 then Err "DELTA_BYTE_ARRAY lengths do not decode"
-    else prefixed acc body (pair-b r2) end pre suf 0 count 0 0 (nat-of count)
+  if not (dbp-holds body p end count) then Err "DELTA_BYTE_ARRAY lengths do not decode"
+  else
+    let pre = fresh (wrapping-mul-i64 8 count) acc.lim in
+    let suf = fresh (wrapping-mul-i64 8 count) acc.lim in
+    let r1 = dbp-decode body p end pre 0 8 count in
+    let r2 = dbp-decode body (pair-b r1) end suf 0 8 count in
+    if ne-i64 (pair-a r1) count || pair-b r1 < 0 || ne-i64 (pair-a r2) count || pair-b r2 < 0 then Err "DELTA_BYTE_ARRAY lengths do not decode"
+      else prefixed (values-room acc 0 count) body (pair-b r2) end pre suf 0 count 0 0 (nat-of count)
 
 -- | Value `j`: `prev-len` bytes of the previous value start at `prev` in the data.
 prefixed: Acc -> Bytes -> I64 -> I64 -> Bytes -> Bytes -> I64 -> I64 -> I64 -> I64 -> Nat -> Result String Acc
@@ -500,6 +611,7 @@ prefixed acc body q end pre suf j count prev prev-len k =
       let pl = le64-at pre (wrapping-mul-i64 8 j) in
       let sl = le64-at suf (wrapping-mul-i64 8 j) in
       if pl < 0 || prev-len < pl || sl < 0 || wrapping-sub-i64 end q < sl then Err "DELTA_BYTE_ARRAY value outside the page"
+        else if not (data-fits acc pl) || not (data-fits acc (wrapping-add-i64 pl sl)) then Err (past-limit "byte-array data" (data-limit acc))
         else
           let start = nd acc in
           let a1 = push-value acc acc.adata prev pl j in
@@ -511,12 +623,12 @@ append-bytes: Acc -> Bytes -> I64 -> I64 -> I64 -> Acc
 append-bytes acc src s len j =
   let used = nd acc in
   let need = wrapping-add-i64 used len in
-  let buf = grow acc.adata used need in
+  let buf = grow acc.adata used need (data-limit acc) in
   let _ = copy-into buf used src s len in
   let _ = set-le64 acc.st 16 need in
   let _ = set-le32 acc.aoffs (wrapping-mul-i64 4 (wrapping-add-i64 (wrapping-add-i64 (nvals acc) j) 1)) need in
   if eq-i64 (bytes/len-i64 buf) (bytes/len-i64 acc.adata) then acc
-    else Acc { st = acc.st, adefs = acc.adefs, areps = acc.areps, avals = acc.avals, aoffs = acc.aoffs, adata = buf }
+    else Acc { lim = acc.lim, st = acc.st, adefs = acc.adefs, areps = acc.areps, avals = acc.avals, aoffs = acc.aoffs, adata = buf }
 
 -- | Byte arrays `j` onward of `t`, each `w` bytes, into slots from `at`.
 fixed-from: Acc -> I64 -> Bytes -> I64 -> I64 -> Nat -> Bool
@@ -528,6 +640,11 @@ fixed-from t w out at j k =
       if ne-i64 (wrapping-sub-i64 e s) w then False
         else if copy-into out (wrapping-mul-i64 (wrapping-add-i64 at j) w) t.adata s w then fixed-from t w out at (wrapping-add-i64 j 1) (k - 1)
         else False
+
+-- | Where BYTE_STREAM_SPLIT keeps byte `b` of value `i`: in stream `b`, of `count` bytes.
+#[inline(always)]
+split-pos: I64 -> I64 -> I64 -> I64
+split-pos count b i = wrapping-add-i64 (wrapping-mul-i64 b count) i
 
 -- | BYTE_STREAM_SPLIT: byte `b` of value `i` is at `p + b * count + i`.
 unsplit: Bytes -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
@@ -543,6 +660,6 @@ unsplit-one body p count out at i b k =
     else
       -- inline store, friction 43: back to the helper once patched
       let put-i = (wrapping-add-i64 at b) in
-      let put-v = (u8-at body (wrapping-add-i64 p (wrapping-add-i64 (wrapping-mul-i64 b count) i))) in
+      let put-v = (u8-at body (wrapping-add-i64 p (split-pos count b i))) in
       let _ = if 0 <= put-i && put-i < bytes/len-i64 out then bytes/set-u8-at out put-i (wrapping-i64-to-u8 put-v) else () in
       unsplit-one body p count out at i (wrapping-add-i64 b 1) (k - 1)

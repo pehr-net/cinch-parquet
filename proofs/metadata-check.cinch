@@ -1,0 +1,26 @@
+-- | The check program of the metadata parser's claims (port.json, parser/bounds and
+-- parser/no-fault). Building it checks parquet/thrift, parquet/meta and parquet/bytes whole:
+-- every byte access carries its bound as a precondition of data/bytes, and every conversion to
+-- `Nat` and `Nat` subtraction its evidence, so one missing check fails the build. It
+-- builds proofs/twins too, the true form of each false program. Run, it hands
+-- the parser four short inputs and exits 0 when each is refused.
+
+import data/bytes (from-list)
+import data/bytes as bytes
+import parquet/meta (file-meta, page-header)
+import proofs/twins (byte-at)
+
+no-footer: Bytes -> Int
+no-footer b = case file-meta b of
+  None -> 0
+  Some _ -> 1
+
+no-header: Bytes -> I64 -> Int
+no-header b pos = case page-header b pos of
+  None -> 0
+  Some _ -> 1
+
+main: [IO] Int
+main = no-footer (bytes/new 0) + no-footer (from-list [80, 65, 82, 49, 0, 0, 0, 0, 80, 65, 82, 49])
+     + no-header (from-list [21]) 0 + no-header (from-list [21, 0, 0]) -1
+     + (if eq-i64 (byte-at (from-list [7]) 0) 7 then 0 else 1)

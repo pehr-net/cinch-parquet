@@ -1,0 +1,16 @@
+-- | False bounds: parquet/bytes' `copy-into`, which copies a binary field out of the metadata,
+-- with the source's limit one byte too loose.
+import data/bytes as bytes
+import data/nat as nat
+
+copy: Bytes -> I64 -> Bytes -> I64 -> I64 -> Unit
+copy dst di src si n =
+  if 0 <= di && 0 <= si && 0 <= n then
+      let d = nat/from-i64 di in
+      let s = nat/from-i64 si in
+      let k = nat/from-i64 n in
+      if d + k <= bytes/len dst && s + k <= bytes/len src + 1 then bytes/copy-range dst src d s k else ()
+    else ()
+
+main: [IO] Int
+main = let _ = copy (bytes/new 8) 0 (bytes/new 8) 0 4 in 0

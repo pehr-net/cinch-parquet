@@ -1,0 +1,9 @@
+-- | A false version of proofs/values-check's delta32-inverts: the value is not brought back to 32 bits. The prover must refuse it.
+
+import parquet/rle (delta-next)
+
+proof delta32-inverts: (v: I64) -> (last: I64) -> (least: I64) -> (lo: le-i64 (-2147483648) v == True) -> (hi: lt-i64 v 2147483648 == True) -> delta-next last least (bit-and-i64 (wrapping-sub-i64 (wrapping-sub-i64 v last) least) 4294967295) == v
+delta32-inverts v last least lo hi = by bv_decide
+
+main: Unit -> Int
+main _ = 0

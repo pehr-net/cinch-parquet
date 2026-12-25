@@ -1,0 +1,9 @@
+-- | A false version of proofs/values-check's field-bit: the shift may be 8 to 15, so the last bits lie past the word. The prover must refuse it.
+
+import parquet/rle (field-of)
+
+proof field-bit: (w: I64) -> (s: I64) -> (j: I64) -> (s-lo: le-i64 0 s == True) -> (s-hi: lt-i64 s 16 == True) -> (j-lo: le-i64 0 j == True) -> (j-hi: lt-i64 j 56 == True) -> (bit-and-i64 (wrapping-shr-i64 (field-of w s (-1)) (wrapping-i64-to-u32 j)) 1) == (bit-and-i64 (wrapping-shr-i64 w (wrapping-i64-to-u32 (wrapping-add-i64 s j))) 1)
+field-bit w s j s-lo s-hi j-lo j-hi = by bv_decide
+
+main: Unit -> Int
+main _ = 0

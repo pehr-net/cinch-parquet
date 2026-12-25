@@ -1,0 +1,7 @@
+-- | False purity: a le32-at that reads the clock, its type unchanged.
+-- The effects keys are read from clock-read/bytes.cinch.
+import data/bytes as data-bytes
+import proofs/false/effects-ambient/clock-read/bytes as changed
+
+main: [IO] Int
+main = if changed/le32-at (data-bytes/new 8) 0 == 0 then 0 else 1

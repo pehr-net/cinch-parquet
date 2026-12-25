@@ -1,0 +1,10 @@
+-- | parquet/bytes's le32-at through the C library's labs, which the claim's `foreign` list,
+-- empty, does not name.
+import parquet/bytes as real
+
+export le32-at
+
+foreign import ccall "labs" c-labs: I64 -> [IO] I64
+
+le32-at: Bytes -> I64 -> [IO] I64
+le32-at b i = c-labs (real/le32-at b i)

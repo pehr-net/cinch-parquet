@@ -1,0 +1,131 @@
+-- | The check program of the page decoders' values (port.json, kernel/matches-reference): each
+-- lemma is over the function the decoder's loop calls. Building it discharges the proofs below, or the
+-- build fails. Run, it checks the powers of ten against the runtime's decimal parser and exits
+-- 0 when all agree.
+
+import data/machine (f64-from-decimal)
+import data/string (to-bytes)
+import data/string as string
+import parquet/alp (add-frame32, add-frame64, bit-bytes, pow10-f32, pow10-f64, pow10-inv-f32, pow10-inv-f64)
+import parquet/column (entry-pos, split-pos)
+import parquet/rle (delta-next, field-of, pattern8, pattern32, sign32, zz)
+
+-- ALP ------------------------------------------------------------------------
+
+-- An encoder stores each integer less the vector's smallest, unsigned, in wrapping arithmetic
+-- (AlpEncoding.md, "PackedValues"). The reader gives back the integer it stored.
+
+-- | FLOAT: for integers of 32 bits, whatever the frame.
+proof frame32-inverts: (i: I64) -> (frame: I64) -> (lo: le-i64 (-2147483648) i == True) -> (hi: lt-i64 i 2147483648 == True) -> add-frame32 (bit-and-i64 (wrapping-sub-i64 i frame) 4294967295) (bit-and-i64 frame 4294967295) == i
+frame32-inverts i frame lo hi = by bv_decide
+
+-- | DOUBLE: for any integer and any frame.
+proof frame64-inverts: (i: I64) -> (frame: I64) -> add-frame64 (wrapping-sub-i64 i frame) frame == i
+frame64-inverts i frame = by bv_decide
+
+-- | Packed values fill whole bytes and no more: 32768 values of 64 bits are 2097152 bits.
+proof bit-bytes-enough: (bits: I64) -> (lo: le-i64 0 bits == True) -> (hi: le-i64 bits 2097152 == True) -> le-i64 bits (wrapping-shl-i64 (bit-bytes bits) 3) == True
+bit-bytes-enough bits lo hi = by bv_decide
+
+proof bit-bytes-least: (bits: I64) -> (lo: le-i64 0 bits == True) -> (hi: le-i64 bits 2097152 == True) -> lt-i64 (wrapping-shl-i64 (bit-bytes bits) 3) (wrapping-add-i64 bits 8) == True
+bit-bytes-least bits lo hi = by bv_decide
+
+-- Bit-packed and run-length values (Encodings.md, "Run Length Encoding / Bit-Packing Hybrid") ----
+
+-- | A value packed from bit `s` of a word: its bit `j` is bit `s + j` of the word, for the 56
+-- bits that a word holds past any shift below 8.
+proof field-bit: (w: I64) -> (s: I64) -> (j: I64) -> (s-lo: le-i64 0 s == True) -> (s-hi: lt-i64 s 8 == True) -> (j-lo: le-i64 0 j == True) -> (j-hi: lt-i64 j 56 == True) -> (bit-and-i64 (wrapping-shr-i64 (field-of w s (-1)) (wrapping-i64-to-u32 j)) 1) == (bit-and-i64 (wrapping-shr-i64 w (wrapping-i64-to-u32 (wrapping-add-i64 s j))) 1)
+field-bit w s j s-lo s-hi j-lo j-hi = by bv_decide
+
+-- | Of those bits the mask keeps its own and clears the rest.
+proof field-masked: (w: I64) -> (s: I64) -> (m: I64) -> field-of w s m == bit-and-i64 (field-of w s (-1)) m
+field-masked w s m = by bv_decide
+
+-- | The mask of `bw` bits holds bits 0 to `bw - 1`, and none above.
+proof mask-keeps: (bw: I64) -> (j: I64) -> (bw-lo: le-i64 0 bw == True) -> (bw-hi: lt-i64 bw 57 == True) -> (j-lo: le-i64 0 j == True) -> (j-hi: lt-i64 j bw == True) -> (bit-and-i64 (wrapping-shr-i64 (wrapping-sub-i64 (wrapping-shl-i64 1 (wrapping-i64-to-u32 bw)) 1) (wrapping-i64-to-u32 j)) 1) == 1
+mask-keeps bw j bw-lo bw-hi j-lo j-hi = by bv_decide
+
+proof mask-clears: (bw: I64) -> (j: I64) -> (bw-lo: le-i64 0 bw == True) -> (bw-hi: lt-i64 bw 57 == True) -> (j-lo: le-i64 bw j == True) -> (j-hi: lt-i64 j 64 == True) -> (bit-and-i64 (wrapping-shr-i64 (wrapping-sub-i64 (wrapping-shl-i64 1 (wrapping-i64-to-u32 bw)) 1) (wrapping-i64-to-u32 j)) 1) == 0
+mask-clears bw j bw-lo bw-hi j-lo j-hi = by bv_decide
+
+-- | A run is filled a word at a time: byte `j` of the word is the value.
+proof run-byte: (v: I64) -> (j: I64) -> (lo: le-i64 0 j == True) -> (hi: lt-i64 j 8 == True) -> field-of (pattern8 v) (wrapping-shl-i64 j 3) 255 == bit-and-i64 v 255
+run-byte v j lo hi = by bv_decide
+
+-- | And of 32-bit values, both halves are.
+proof run-low: (v: I64) -> field-of (pattern32 v) 0 4294967295 == bit-and-i64 v 4294967295
+run-low v = by bv_decide
+
+proof run-high: (v: I64) -> field-of (pattern32 v) 32 4294967295 == bit-and-i64 v 4294967295
+run-high v = by bv_decide
+
+-- DELTA_BINARY_PACKED ---------------------------------------------------------
+
+-- | The format's zigzag, `(n << 1) ^ (n >> 63)`, is undone.
+proof zigzag-inverts: (n: I64) -> zz (bit-xor-i64 (wrapping-shl-i64 n 1) (wrapping-shr-i64 n 63)) == n
+zigzag-inverts n = by bv_decide
+
+-- | INT64: a value stored as its difference from the one before, less the block's least
+-- difference, comes back, whatever the three are and however the encoder's arithmetic wraps.
+proof delta64-inverts: (v: I64) -> (last: I64) -> (least: I64) -> delta-next last least (wrapping-sub-i64 (wrapping-sub-i64 v last) least) == v
+delta64-inverts v last least = by bv_decide
+
+-- | INT32: the encoder keeps the low 32 bits of the difference.
+proof delta32-inverts: (v: I64) -> (last: I64) -> (least: I64) -> (lo: le-i64 (-2147483648) v == True) -> (hi: lt-i64 v 2147483648 == True) -> sign32 (delta-next last least (bit-and-i64 (wrapping-sub-i64 (wrapping-sub-i64 v last) least) 4294967295)) == v
+delta32-inverts v last least lo hi = by bv_decide
+
+-- Dictionaries ------------------------------------------------------------------
+
+-- | An index below the entry count names a whole entry of the dictionary's bytes: 32-bit values.
+proof entry32-inside: (i: I64) -> (n: I64) -> (lo: le-i64 0 i == True) -> (hi: lt-i64 i n == True) -> (most: le-i64 n 536870911 == True) -> le-i64 (wrapping-add-i64 (entry-pos i 4) 4) (entry-pos n 4) == True
+entry32-inside i n lo hi most = by bv_decide
+
+-- | 64-bit values.
+proof entry64-inside: (i: I64) -> (n: I64) -> (lo: le-i64 0 i == True) -> (hi: lt-i64 i n == True) -> (most: le-i64 n 268435455 == True) -> le-i64 (wrapping-add-i64 (entry-pos i 8) 8) (entry-pos n 8) == True
+entry64-inside i n lo hi most = by bv_decide
+
+-- BYTE_STREAM_SPLIT ---------------------------------------------------------------
+
+-- | Byte `b` of value `i` lies in stream `b` and in no other: 32-bit values, four streams, a
+-- lemma for each end of each.
+proof split-from0: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> le-i64 (split-pos count 0 0) (split-pos count 0 i) == True
+split-from0 count i i-lo i-hi most = by bv_decide
+
+proof split-to0: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> lt-i64 (split-pos count 0 i) (split-pos count 1 0) == True
+split-to0 count i i-lo i-hi most = by bv_decide
+
+proof split-from1: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> le-i64 (split-pos count 1 0) (split-pos count 1 i) == True
+split-from1 count i i-lo i-hi most = by bv_decide
+
+proof split-to1: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> lt-i64 (split-pos count 1 i) (split-pos count 2 0) == True
+split-to1 count i i-lo i-hi most = by bv_decide
+
+proof split-from2: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> le-i64 (split-pos count 2 0) (split-pos count 2 i) == True
+split-from2 count i i-lo i-hi most = by bv_decide
+
+proof split-to2: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> lt-i64 (split-pos count 2 i) (split-pos count 3 0) == True
+split-to2 count i i-lo i-hi most = by bv_decide
+
+proof split-from3: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> le-i64 (split-pos count 3 0) (split-pos count 3 i) == True
+split-from3 count i i-lo i-hi most = by bv_decide
+
+proof split-to3: (count: I64) -> (i: I64) -> (i-lo: le-i64 0 i == True) -> (i-hi: lt-i64 i count == True) -> (most: le-i64 count 536870911 == True) -> lt-i64 (split-pos count 3 i) (split-pos count 4 0) == True
+split-to3 count i i-lo i-hi most = by bv_decide
+
+decimal: String -> F64
+decimal s = f64-from-decimal (to-bytes s)
+
+-- | Whether the powers from `k` to `top` are the parser's. The FLOAT ones are compared through
+-- the DOUBLE nearest the decimal, which rounds to the same FLOAT for these exponents.
+agree: I64 -> I64 -> Nat -> Bool
+agree k top fuel =
+  if fuel == 0 || top < k then True
+    else
+      let up = decimal (string/concat "1e" (string/from-i64 k)) in
+      let down = decimal (string/concat "1e-" (string/from-i64 k)) in
+      let doubles = feq-f64 up (pow10-f64 k) && feq-f64 down (pow10-inv-f64 k) in
+      let floats = 10 < k || (feq-f32 (f64-to-f32 up) (pow10-f32 k) && feq-f32 (f64-to-f32 down) (pow10-inv-f32 k)) in
+      doubles && floats && agree (wrapping-add-i64 k 1) top (fuel - 1)
+
+main: Unit -> Int
+main _ = if agree 0 18 32 then 0 else 1

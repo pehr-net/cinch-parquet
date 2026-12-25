@@ -1,0 +1,10 @@
+-- | False bounds: parquet/rle's `bits-at` with its limit one byte too loose, so an eight-byte
+-- load may pass the page's end.
+import data/bytes as bytes
+
+bits-at: Bytes -> I64 -> I64
+bits-at src i =
+  if 0 <= i && i <= wrapping-sub-i64 (bytes/len-i64 src) 7 then wrapping-u64-to-i64 (bytes/load-le64-at src i) else 0
+
+main: [IO] Int
+main = if eq-i64 (bits-at (bytes/new 16) 1) 0 then 0 else 1

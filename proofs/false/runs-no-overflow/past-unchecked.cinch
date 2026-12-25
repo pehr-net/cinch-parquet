@@ -1,0 +1,9 @@
+-- | False no-overflow: proofs/pages-check's `past-stays` without the size compared with the room
+-- left. The prover must refuse it.
+import parquet/bytes (past)
+
+proof past-stays: (p: I64) -> (size: I64) -> (limit: I64) -> (at: le-i64 0 p == True) -> (inside: le-i64 p limit == True) -> (some: le-i64 0 size == True) -> le-i64 (past p size) limit == True
+past-stays p size limit at inside some = by bv_decide
+
+main: [IO] Int
+main = 0

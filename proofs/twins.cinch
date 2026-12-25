@@ -1,0 +1,67 @@
+-- | The true form of each program under proofs/false: the same function, in the same shape, with
+-- the one check in place that the false program loosens or leaves out. The check programs import
+-- this module, so it builds, and a false program's refusal is of the missing check and nothing
+-- else. Each is named for its file.
+
+import data/bytes as bytes
+import data/nat as nat
+
+export byte-at, copy, alloc-size, nat-of, depth, bits-at, put, put-f32, entry-at, times, run-take
+
+-- | metadata-bounds/byte-at-end.
+byte-at: Bytes -> I64 -> I64
+byte-at b p = if 0 <= p && p < bytes/len-i64 b then u8-to-i64 (bytes/get-u8-at b p) else 0
+
+-- | metadata-bounds/binary-copy.
+copy: Bytes -> I64 -> Bytes -> I64 -> I64 -> Unit
+copy dst di src si n =
+  if 0 <= di && 0 <= si && 0 <= n then
+      let d = nat/from-i64 di in
+      let s = nat/from-i64 si in
+      let k = nat/from-i64 n in
+      if d + k <= bytes/len dst && s + k <= bytes/len src then bytes/copy-range dst src d s k else ()
+    else ()
+
+-- | pages-output/limit-dropped.
+alloc-size: (0 <= most) => (size: I64) -> (most: I64) -> { n: I64 | 0 <= n && n <= most }
+alloc-size size most = if 0 <= size && size <= most then size else 0
+
+-- | metadata-no-fault/negative-length.
+nat-of: I64 -> Nat
+nat-of x = if 0 <= x then nat/from-i64 x else 0
+
+-- | metadata-no-fault/depth-left.
+depth: Nat -> I64 -> Nat
+depth d t = if d == 0 then 0 else if eq-i64 t 12 then d - 1 else d
+
+-- | pages-bounds/packed-word.
+bits-at: Bytes -> I64 -> I64
+bits-at src i =
+  if 0 <= i && i <= wrapping-sub-i64 (bytes/len-i64 src) 8 then wrapping-u64-to-i64 (bytes/load-le64-at src i) else 0
+
+-- | pages-bounds/slot-store.
+put: Bytes -> I64 -> I64 -> Unit
+put dst i v = if 0 <= i && i <= wrapping-sub-i64 (bytes/len-i64 dst) 4 then bytes/store-le32-at dst i (wrapping-i64-to-u32 v) else ()
+
+-- | pages-bounds/alp-store.
+put-f32: Bytes -> I64 -> F32 -> Unit
+put-f32 dst o x = if 0 <= o && o <= wrapping-sub-i64 (bytes/len-i64 dst) 4 then bytes/store-le32-at dst o (f32-bits x) else ()
+
+-- | pages-bounds/dictionary-entry.
+entry-at: Bytes -> I64 -> I64 -> U64
+entry-at dv dn i =
+  let at = wrapping-mul-i64 i 8 in
+  let nd = bytes/len-i64 dv in
+  if dn <= i || at < 0 || wrapping-sub-i64 nd 8 < at then wrapping-i64-to-u64 0 else bytes/load-le64-at dv at
+
+-- | runs-no-overflow/product-unbounded.
+times: I64 -> I64 -> I64
+times a b =
+  if 0 <= a && 0 <= b then
+      let x = nat/from-i64 a * nat/from-i64 b in
+      if x <= 9223372036854775807 then nat/to-i64 x else -1
+    else -1
+
+-- | runs-no-overflow/run-negative.
+run-take: (0 <= left) => (run: I64) -> (left: I64) -> { r: I64 | 0 <= r && r <= left }
+run-take run left = if 0 <= run && run <= left then run else left

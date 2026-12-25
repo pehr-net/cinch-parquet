@@ -12,7 +12,8 @@
 -- Compression.md.
 --
 -- A decoded page must come to exactly the size its header states; any other
--- size is refused, as corrupt.
+-- size is refused, as corrupt, and so, before anything is allocated, is a
+-- size its codec cannot reach from the bytes stored.
 
 import data/bytes as bytes
 import parquet/bytes (copy-into, nat-of, slice, u8-at)
@@ -37,11 +38,19 @@ ok-sized n r = case r of
   Ok b -> sized n b
   Err _ -> None
 
+-- | The most bytes one stored byte can decode to, rounded up to a power of two: Snappy copies 64
+-- bytes by three, LZ4 adds 255 to a length by one, DEFLATE reaches 1032, and a Zstandard block of
+-- 128 KiB takes at least three.
+expansion: I64 -> I64
+expansion codec =
+  if eq-i64 codec 1 then 64 else if eq-i64 codec 2 then 2048
+    else if eq-i64 codec 5 || eq-i64 codec 7 then 256 else if eq-i64 codec 6 then 65536 else 1
+
 -- | `src` decoded by `codec` to exactly `n` bytes; None when it does not
 -- decode, decodes to another size, or the codec has no decoder.
 decompress: I64 -> Bytes -> I64 -> Option Bytes
 decompress codec src n =
-  if n < 0 then None
+  if n < 0 || wrapping-mul-i64 (expansion codec) (bytes/len-i64 src) < n then None
     else if eq-i64 codec 0 then sized n src
     else if eq-i64 codec 1 then ok-sized n (snappy/decompress-limit (nat-of n) src)
     else if eq-i64 codec 2 then ok-sized n (gzip/decode src)

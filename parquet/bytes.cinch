@@ -10,11 +10,34 @@
 import data/bytes as bytes
 import data/nat as nat
 
-export nat-of, u8-at, le16-at, le32-at, le64-at, set-u8, set-le32, set-le64, copy-into, copy-short, slice, grow
+export nat-of, u8-at, le16-at, le32-at, le64-at, set-u8, set-le32, set-le64, copy-into, copy-short, slice, alloc-size, fresh, grow, times-within, past
 
 -- | `x` as a `Nat`; a negative `x` is 0.
 nat-of: I64 -> Nat
 nat-of x = if 0 <= x then nat/from-i64 x else 0
+
+-- | `a * b` when both are 0 or more and the product is at most `most`; else -1. For a count and
+-- a width taken from the file: the product is made in `Nat`, so it cannot wrap, and `to-i64`
+-- is given the evidence that it fits.
+times-within: I64 -> I64 -> I64 -> I64
+times-within a b most = if 0 <= most then product-in a b most else -1
+
+-- | `times-within` for a limit known to be 0 or more, its range in its type. The last test is
+-- always true: it states the range to the checker, which does not follow it through `Nat`.
+product-in: (0 <= most) => (a: I64) -> (b: I64) -> (most: I64) -> { r: I64 | -1 <= r && r <= most }
+product-in a b most =
+  if 0 <= a && 0 <= b then
+      let x = nat/from-i64 a * nat/from-i64 b in
+      if x <= nat/from-i64 most && x <= 9223372036854775807 then
+          let r = nat/to-i64 x in
+          if 0 <= r && r <= most then r else -1
+        else -1
+    else -1
+
+-- | The position `size` past `p`. For a `size` checked against the room left before a limit it
+-- lies between `p` and that limit (proofs/pages-check.cinch, `past-stays`).
+past: I64 -> I64 -> I64
+past p size = wrapping-add-i64 p size
 
 u8-at: Bytes -> I64 -> I64
 u8-at b i = if 0 <= i && i < bytes/len-i64 b then u8-to-i64 (bytes/get-u8-at b i) else 0
@@ -81,20 +104,39 @@ copy-short dst di src si n =
       True
     else copy-into dst di src si n
 
--- | A copy of `len` bytes of `b` from `start`; empty when they fall outside it.
+-- | A copy of `len` bytes of `b` from `start`; empty when they fall outside it, which is
+-- checked before anything is allocated.
 slice: Bytes -> I64 -> I64 -> Bytes
 slice b start len =
-  let out = bytes/new (nat-of len) in
-  if copy-into out 0 b start len then out else bytes/new 0
+  if start < 0 || len < 0 || wrapping-sub-i64 (bytes/len-i64 b) start < len then bytes/new 0
+    else
+      let out = bytes/new (nat-of len) in
+      if copy-into out 0 b start len then out else bytes/new 0
 
--- | `b`, or a copy of its first `used` bytes in new bytes of at least `need`,
--- doubling, when `b` is shorter than `need`.
-grow: Bytes -> I64 -> I64 -> Bytes
-grow b used need =
+-- Every buffer whose size comes from a number in the file is made by `fresh`, whose size is
+-- within the caller's limit by `alloc-size`'s type.
+
+-- | `size` where it is 0 or more and at most `most`; else 0.
+alloc-size: (0 <= most) => (size: I64) -> (most: I64) -> { n: I64 | 0 <= n && n <= most }
+alloc-size size most = if 0 <= size && size <= most then size else 0
+
+-- | New bytes of `size`, all 0; empty when `size` is negative or above `most`, which a caller
+-- that stores into them has checked.
+fresh: I64 -> I64 -> Bytes
+fresh size most =
+  if 0 <= most then
+      let n = alloc-size size most in
+      bytes/new (nat/from-i64 n)
+    else bytes/new 0
+
+-- | `b`, or a copy of its first `used` bytes in new bytes of at least `need`, doubling up to
+-- `most`, when `b` is shorter than `need`. The new bytes are empty when `need` is above `most`.
+grow: Bytes -> I64 -> I64 -> I64 -> Bytes
+grow b used need most =
   if need <= bytes/len-i64 b then b
     else
       let twice = wrapping-mul-i64 2 (bytes/len-i64 b) in
-      let cap = if need < twice then twice else need in
-      let out = bytes/new (nat-of cap) in
+      let room = if most < twice then most else twice in
+      let out = fresh (if need < room then room else need) most in
       let _ = copy-into out 0 b 0 used in
       out

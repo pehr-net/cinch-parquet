@@ -1,0 +1,8 @@
+-- | False bounds: the store of parquet/alp's `floats` with its limit one byte too loose.
+import data/bytes as bytes
+
+put-f32: Bytes -> I64 -> F32 -> Unit
+put-f32 dst o x = if 0 <= o && o <= wrapping-sub-i64 (bytes/len-i64 dst) 3 then bytes/store-le32-at dst o (f32-bits x) else ()
+
+main: [IO] Int
+main = let _ = put-f32 (bytes/new 16) 4 (i64-to-f32 1) in 0

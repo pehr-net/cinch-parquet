@@ -1,4 +1,4 @@
--- | A false version of proofs/alp-check's bit-bytes-least: a byte tighter than the padding allows. The prover must refuse it.
+-- | A false version of proofs/values-check's bit-bytes-least: a byte tighter than the padding allows. The prover must refuse it.
 
 import parquet/alp (bit-bytes)
 

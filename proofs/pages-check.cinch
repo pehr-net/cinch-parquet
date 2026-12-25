@@ -1,0 +1,30 @@
+-- | The check program of the page decoders' claims (port.json, kernel/bounds,
+-- kernel/no-overflow and kernel/bounded-output). Building it checks parquet/rle, parquet/alp, parquet/codec,
+-- parquet/column and parquet/bytes, every byte access against its bound and every result against
+-- the range its type states, discharges the lemmas below, and builds proofs/twins, the true form
+-- of each false program. Run, it decodes one run and exits 0 when the values are right.
+
+import data/bytes (from-list)
+import data/bytes as bytes
+import parquet/bytes (past, times-within, u8-at)
+import parquet/column (chunk-start)
+import parquet/meta (ColMeta)
+import parquet/rle (rle-decode)
+import proofs/twins (bits-at, run-take, times)
+
+-- A size read from a page is compared with the room left before it is added to a position. The
+-- sum then neither wraps nor passes the limit.
+
+proof past-advances: (p: I64) -> (size: I64) -> (limit: I64) -> (at: le-i64 0 p == True) -> (inside: le-i64 p limit == True) -> (some: le-i64 0 size == True) -> (fits: le-i64 size (wrapping-sub-i64 limit p) == True) -> le-i64 p (past p size) == True
+past-advances p size limit at inside some fits = by bv_decide
+
+proof past-stays: (p: I64) -> (size: I64) -> (limit: I64) -> (at: le-i64 0 p == True) -> (inside: le-i64 p limit == True) -> (some: le-i64 0 size == True) -> (fits: le-i64 size (wrapping-sub-i64 limit p) == True) -> le-i64 (past p size) limit == True
+past-stays p size limit at inside some fits = by bv_decide
+
+main: [IO] Int
+main =
+  let dst = bytes/new 8 in
+  let n = rle-decode (from-list [16, 5]) 0 2 3 8 dst 0 1 in
+  let cm = ColMeta { cptype = 1, codec = 0, nvalues = 0, uncompressed = 0, compressed = 0, data-offset = 4, dict-offset = -1 } in
+  if eq-i64 n 8 && eq-i64 (u8-at dst 7) 5 && eq-i64 (chunk-start cm) 4 && eq-i64 (times-within 3 5 14) -1 && eq-i64 (times-within 3 5 15) 15
+    && eq-i64 (bits-at dst 0) 361700864190383365 && eq-i64 (run-take 9 8) 8 && eq-i64 (times 3 5) 15 then 0 else 1

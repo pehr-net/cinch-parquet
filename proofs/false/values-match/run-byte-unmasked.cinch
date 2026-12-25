@@ -1,0 +1,9 @@
+-- | A false version of proofs/values-check's run-byte: the byte is said to be the whole value. The prover must refuse it.
+
+import parquet/rle (field-of, pattern8)
+
+proof run-byte: (v: I64) -> (j: I64) -> (lo: le-i64 0 j == True) -> (hi: lt-i64 j 8 == True) -> field-of (pattern8 v) (wrapping-shl-i64 j 3) 255 == v
+run-byte v j lo hi = by bv_decide
+
+main: Unit -> Int
+main _ = 0

@@ -1,0 +1,384 @@
+#!/usr/bin/env python3
+"""Files a crafted count, width or varint once got past the reader: each must be refused, with
+its reason. Runs on the VM, in the build sandbox, from `run.py conformance`
+(steps/conformance.sh).
+
+    python3 -I conformance/malformed.py PQREAD REPORT_DIR PQ2IPC [--observe]
+
+Each case is two files this script writes byte by byte: a well-formed one, which pqread must
+read as pyarrow does, and the same file with one field changed, which pqread must refuse with
+the case's reason. The first shows that the refusal is of the changed field. What pyarrow and
+the Rust `parquet` crate do with the changed file is reported beside it, and never judged. With
+--observe nothing is judged: the report says what a pqread does with each file.
+
+Every program reads under a limit of time and memory, since a changed count can ask for either,
+and two cases run at once.
+Writes REPORT_DIR/malformed-files.txt (a line per case) and prints it; exit status 1 when a case
+fails."""
+import concurrent.futures
+import importlib.util
+import os
+import pathlib
+import re
+import resource
+import subprocess
+import sys
+
+SECONDS, BYTES, AT_ONCE = 8, 3 << 30, 2
+# The most live heap pqread may reach on a file, by the runtime's own count (CINCH_ALLOC_STATS),
+# which has every buffer in it, touched or not: FLAT, and PER_BYTE for each byte of the file.
+FLAT, PER_BYTE = 256 << 10, 128
+MANY = 250_000_000   # a claim of values: at eight bytes each, just under the reader's limit
+SOME = 25_000_000    # and one of 200 MB, which a machine would grant without a word
+M64 = (1 << 64) - 1
+INT32, INT64, DOUBLE, BYTES_, FIXED = 1, 2, 5, 6, 7
+SNAPPY = 1
+PLAIN, DELTA, DELTA_LENGTH, DICTIONARY, SPLIT = 0, 5, 6, 8, 9
+REQUIRED, OPTIONAL = 0, 1
+
+
+def varint(n):
+    n &= M64
+    out = bytearray()
+    while n > 127:
+        out.append(n & 127 | 128)
+        n >>= 7
+    return bytes(out) + bytes([n])
+
+
+def zigzag(n):
+    return varint((n << 1) ^ (n >> 63))
+
+
+# Thrift's compact form: a struct is a dict of field id to value; an int is an i64 unless `I32`.
+class I32(int):
+    pass
+
+
+class I8(int):
+    pass
+
+
+def kind(v):
+    return (1 if v else 2) if isinstance(v, bool) else 3 if isinstance(v, I8) else 5 if isinstance(v, I32) else \
+        6 if isinstance(v, int) else 8 if isinstance(v, (bytes, str)) else 9 if isinstance(v, list) else 12
+
+
+def thrift(v):
+    if isinstance(v, bool):
+        return b''
+    if isinstance(v, I8):
+        return bytes([v])
+    if isinstance(v, int):
+        return zigzag(v)
+    if isinstance(v, (bytes, str)):
+        raw = v.encode() if isinstance(v, str) else v
+        return varint(len(raw)) + raw
+    if isinstance(v, list):
+        head = bytes([len(v) << 4 | kind(v[0])]) if len(v) < 15 else bytes([0xf0 | kind(v[0])]) + varint(len(v))
+        return head + b''.join(thrift(x) for x in v)
+    out, last = b'', 0
+    for i, x in sorted(v.items()):
+        out += bytes([(i - last) << 4 | kind(x)]) + thrift(x)
+        last = i
+    return out + b'\0'
+
+
+def page(body, n, enc, **over):
+    """A data page v1 of `n` levels; `nvals` states another count."""
+    head = {1: I32(0), 2: I32(len(body)), 3: I32(len(body)),
+            5: {1: I32(over.get('nvals', n)), 2: I32(enc), 3: I32(3), 4: I32(3)}}
+    if 'usize' in over:
+        head[2] = I32(over['usize'])
+    return thrift(head) + body
+
+
+def page_v2(body, n, enc, rep_len=0, def_len=0):
+    head = {1: I32(3), 2: I32(len(body)), 3: I32(len(body)),
+            8: {1: I32(n), 2: I32(0), 3: I32(n), 4: I32(enc), 5: I32(def_len), 6: I32(rep_len), 7: False}}
+    return thrift(head) + body
+
+
+def dictionary(body, n):
+    return thrift({1: I32(2), 2: I32(len(body)), 3: I32(len(body)), 7: {1: I32(n), 2: I32(PLAIN)}}) + body
+
+
+def column(name, ptype, pages, n, rep=REQUIRED, dict_page=b'', path=None, **element):
+    """A leaf: its schema element, and its chunk of `n` levels."""
+    el = {1: I32(ptype), 3: I32(rep), 4: name}
+    if 'width' in element:
+        el[2] = I32(element['width'])
+    if 'logical' in element:
+        el[10] = element['logical']
+    return {'element': el, 'dict': dict_page, 'pages': pages, 'n': n, 'ptype': ptype, 'path': path or [name],
+            'codec': element.get('codec', 0)}
+
+
+def parquet(columns, rows, group=None, schema=None):
+    """The file: `columns` under the root, or under one optional group named `group`, or `schema`."""
+    out, chunks = b'PAR1', []
+    for c in columns:
+        at, size = len(out), len(c['dict']) + len(c['pages'])
+        meta = {1: I32(c['ptype']), 2: [I32(0)], 3: c['path'], 4: I32(c['codec']), 5: c['n'], 6: size, 7: size,
+                9: at + len(c['dict'])}
+        if c['dict']:
+            meta[11] = at
+        chunks.append({2: at, 3: meta})
+        out += c['dict'] + c['pages']
+    leaves = [c['element'] for c in columns]
+    schema = schema or [{4: 'schema', 5: I32(len(leaves))}, *leaves]
+    if group:
+        schema = [{4: 'schema', 5: I32(1)}, {3: I32(OPTIONAL), 4: group, 5: I32(len(leaves))}, *leaves]
+    foot = thrift({1: I32(1), 2: schema, 3: rows, 4: [{1: chunks, 2: len(out) - 4, 3: rows}]})
+    return out + foot + len(foot).to_bytes(4, 'little') + b'PAR1'
+
+
+def le(values, width):
+    return b''.join((v & (1 << 8 * width) - 1).to_bytes(width, 'little') for v in values)
+
+
+def levels(runs):
+    return len(runs).to_bytes(4, 'little') + runs
+
+
+def by_index(indices, dict_values=(100, 200, 300)):
+    """INT32 by a dictionary, eight rows; `indices` is the page, its bit width first."""
+    return parquet([column('x', INT32, page(indices, 8, DICTIONARY), 8,
+                           dict_page=dictionary(le(dict_values, 4), len(dict_values)))], 8)
+
+
+def delta(body, n):
+    return parquet([column('x', INT64, page(body, n, DELTA), n)], n)
+
+
+def delta_optional(body, n):
+    return parquet([column('x', INT64, page(levels(varint(n << 1) + b'\1') + body, n, DELTA), n, rep=OPTIONAL)], n)
+
+
+def fixed(width, body, n, enc):
+    return parquet([column('x', FIXED, page(body, n, enc), n, width=width)], n)
+
+
+def v2(rep_len, def_len):
+    return parquet([column('x', INT64, page_v2(le([7], 8) if not rep_len else le([7], 8)[:6], 1, PLAIN, rep_len, def_len), 1)], 1)
+
+
+def nested(level_runs, present):
+    body = levels(level_runs) + le(range(1, present + 1), 4)
+    return parquet([column('x', INT32, page(body, 3, PLAIN), 3, rep=OPTIONAL, path=['g', 'x'])], 3, group='g')
+
+
+def siblings(second):
+    ones = [levels(varint(n << 1) + b'\1') + le(range(n), 4) for n in (3, second)]
+    return parquet([column('x', INT32, page(ones[0], 3, PLAIN), 3, path=['g', 'x']),
+                    column('y', INT32, page(ones[1], second, PLAIN), second, path=['g', 'y'])], 3, group='g')
+
+
+def annotated(bits):
+    logical = {10: {1: I8(bits), 2: True}}
+    return parquet([column('x', INT32, page(le([1, 2, 3, 4], 4), 4, PLAIN), 4, logical=logical)], 4)
+
+
+def lengths(stated):
+    """Three strings of one byte by DELTA_LENGTH_BYTE_ARRAY; the lengths' header states `stated`."""
+    body = varint(128) + varint(4) + varint(stated) + zigzag(1) + zigzag(0) + bytes(4) + b'abc'
+    return parquet([column('x', BYTES_, page(body, 3, DELTA_LENGTH), 3)], 3)
+
+
+def doubles(n):
+    return parquet([column('x', DOUBLE, page(le([0], 8) if n == 1 else b'', n, PLAIN), n)], n)
+
+
+def strings(copies):
+    """`copies` of one dictionary string of a mebibyte: past 4096 their offsets pass 32 bits."""
+    entry = (1 << 20).to_bytes(4, 'little') + b'a' * (1 << 20)
+    body = b'\1' + varint(copies << 1) + b'\0'
+    return parquet([column('x', BYTES_, page(body, copies, DICTIONARY), copies, dict_page=dictionary(entry, 1))], copies)
+
+
+def claimed_values(n):
+    """INT64 by a dictionary: the page states `n` values and holds a run of eight."""
+    return parquet([column('x', INT64, page(b'\1' + varint(8 << 1) + b'\0', n, DICTIONARY), n,
+                           dict_page=dictionary(le([7], 8), 1))], n)
+
+
+def claimed_levels(n):
+    """An optional INT32, all null: the page states `n` levels and holds a run of eight."""
+    return parquet([column('x', INT32, page(levels(varint(8 << 1) + b'\0'), n, PLAIN), n, rep=OPTIONAL)], n)
+
+
+def claimed_size(usize):
+    """Eight bytes by Snappy, the page header stating `usize`."""
+    body = b'\x08\x1c' + le([7], 8)
+    return parquet([column('x', INT64, page(body, 1, PLAIN, usize=usize), 1, codec=SNAPPY)], 1)
+
+
+def wide_nulls(width, n):
+    return parquet([column('x', FIXED, page(levels(varint(n << 1) + b'\0'), n, PLAIN), n, rep=OPTIONAL, width=width)], n)
+
+
+def nested_schema(depth):
+    """One INT32 under `depth` groups."""
+    groups = [{3: I32(REQUIRED), 4: 'g', 5: I32(1)}] * depth
+    c = column('x', INT32, page(le([1], 4), 1, PLAIN), 1, path=['g'] * depth + ['x'])
+    return parquet([c], 1, schema=[{4: 'schema', 5: I32(1)}, *groups, c['element']])
+
+
+def long_schema(extra):
+    """One INT32, and `extra` elements after the tree is whole."""
+    c = column('x', INT32, page(le([1], 4), 1, PLAIN), 1)
+    return parquet([c], 1, schema=[{4: 'schema', 5: I32(1)}, c['element'], *[{1: I32(INT32), 4: 'y'}] * extra])
+
+
+BLOCK = varint(128) + varint(4)   # 128 deltas a block, in four miniblocks
+WIDE = 1 << 62
+
+# (name, the field changed, the reason pqread must give, well-formed file, changed file)
+CASES = [
+    ('bit-packed-run-size', 'a run of 2^59 groups of 32 bits, 2^64 bytes', 'dictionary indices do not decode',
+     by_index(b'\x20' + varint(1 << 1 | 1) + le([1] * 8, 4)), by_index(b'\x20' + varint(1 << 60 | 1))),
+    ('repeated-run-negative', 'a run of -1 values before one of 9', 'dictionary indices do not decode',
+     by_index(b'\2' + varint(8 << 1) + b'\1'), by_index(b'\2' + varint(-2) + b'\1' + varint(9 << 1) + b'\1')),
+    ('delta-varint-cut', 'the page ends inside the count', 'DELTA_BINARY_PACKED values do not decode',
+     delta_optional(BLOCK + varint(5) + zigzag(0) + zigzag(1) + bytes(4), 5), delta_optional(BLOCK + b'\x85', 5)),
+    ('delta-miniblock-size', 'a miniblock of 2^62 values of 4 bits, 2^64 bits', 'DELTA_BINARY_PACKED values do not decode',
+     delta(varint(128) + varint(1) + varint(8) + zigzag(7) + zigzag(0) + b'\4' + bytes(64), 8),
+     delta(varint(WIDE) + varint(1) + varint(8) + zigzag(7) + zigzag(0) + b'\4', 8)),
+    ('plain-fixed-size', '4 values of 2^62 bytes, 2^64 bytes', 'column chunk passes the limit',
+     fixed(2, b'aabbccdd', 4, PLAIN), fixed(WIDE, b'', 4, PLAIN)),
+    ('split-fixed-size', '4 values of 2^62 bytes, 2^64 bytes', 'column chunk passes the limit',
+     fixed(2, b'abcdabcd', 4, SPLIT), fixed(WIDE, b'', 4, SPLIT)),
+    ('plain-count', '2^61 doubles, 2^64 bytes', 'column chunk passes the limit', doubles(1), doubles(1 << 61)),
+    ('fixed-width-zero', 'values of 0 bytes', 'FIXED_LEN_BYTE_ARRAY width below 1',
+     fixed(4, le([1, 2], 4), 2, PLAIN), fixed(0, le([1], 4) + b'a' + le([1], 4) + b'b', 2, PLAIN)),
+    ('v2-level-lengths', 'two level lengths of 2^63 - 1, which add to -2', 'page v2 level lengths exceed the page',
+     v2(0, 0), v2((1 << 63) - 1, (1 << 63) - 1)),
+    ('level-above-maximum', 'a definition level of 3 where the most is 2', 'levels do not decode',
+     nested(varint(3 << 1) + b'\2', 3), nested(varint(2 << 1) + b'\2' + varint(1 << 1) + b'\3', 2)),
+    ('row-count', '5 rows over a column of 3', 'another number of rows',
+     parquet([column('x', INT32, page(le([1, 2, 3], 4), 3, PLAIN), 3)], 3),
+     parquet([column('x', INT32, page(le([1, 2, 3], 4), 3, PLAIN), 3)], 5)),
+    ('sibling-count', "a struct's second column of 2 values beside 3", 'another number of values', siblings(3), siblings(2)),
+    ('integer-annotation', 'INT32 annotated as 64 bits wide', 'integer type wider than its column', annotated(32), annotated(64)),
+    ('delta-length-count', '40 lengths stated for 3 values', 'DELTA_LENGTH_BYTE_ARRAY lengths do not decode', lengths(3), lengths(40)),
+    ('byte-array-offsets', '4097 strings of 2^20 bytes, past 32-bit offsets', 'byte-array data passes the limit',
+     strings(1), strings(4097)),
+    ('claimed-values', f'{MANY} values stated, eight held', 'dictionary indices do not decode', claimed_values(8), claimed_values(MANY)),
+    ('claimed-levels', f'{MANY} levels stated, eight held', 'levels do not decode', claimed_levels(8), claimed_levels(MANY)),
+    ('claimed-page-size', 'a page of 10 bytes stated to decompress to 2147483000', 'data page does not decompress',
+     claimed_size(8), claimed_size(2147483000)),
+    ('claimed-deltas', f'{MANY} values stated by a run of one block', 'DELTA_BINARY_PACKED values do not decode',
+     delta(BLOCK + varint(5) + zigzag(0) + zigzag(1) + bytes(4), 5), delta(BLOCK + varint(MANY) + zigzag(0) + zigzag(1) + bytes(4), MANY)),
+    ('claimed-values-200mb', f'{SOME} values stated, eight held', 'dictionary indices do not decode', claimed_values(8), claimed_values(SOME)),
+    ('claimed-levels-200mb', f'{SOME} levels stated, eight held', 'levels do not decode', claimed_levels(8), claimed_levels(SOME)),
+    ('claimed-page-size-200mb', 'a page of 10 bytes stated to decompress to 200000000', 'data page does not decompress',
+     claimed_size(8), claimed_size(200_000_000)),
+    ('claimed-deltas-200mb', f'{SOME} values stated by a run of one block', 'DELTA_BINARY_PACKED values do not decode',
+     delta(BLOCK + varint(5) + zigzag(0) + zigzag(1) + bytes(4), 5), delta(BLOCK + varint(SOME) + zigzag(0) + zigzag(1) + bytes(4), SOME)),
+    ('wide-nulls', '4096 nulls of 2^20 bytes each, 4 GiB of Arrow values', 'column chunk passes the limit',
+     wide_nulls(4, 4), wide_nulls(1 << 20, 4096)),
+    ('schema-depth', 'groups nested 100000 deep', 'schema is not a tree', nested_schema(2), nested_schema(100_000)),
+    ('schema-length', '300000 elements after the tree', 'schema is not a tree', long_schema(0), long_schema(300_000)),
+]
+# Valid files, refused for this reader's own limit: the references are not asked to hold them.
+OURS_ONLY = {'byte-array-offsets', 'wide-nulls'}
+
+
+def run(argv):
+    """(exit status, first 200 characters of what it said, all of its output, the peak of its live
+    heap in bytes where it is a Cinch program)."""
+    try:
+        r = subprocess.run(argv, capture_output=True, timeout=SECONDS, check=False, env={**os.environ, 'CINCH_ALLOC_STATS': '1'},
+                           preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (BYTES, BYTES)))
+    except subprocess.TimeoutExpired:
+        return None, f'still running after {SECONDS} s', '', None
+    out, err = r.stdout.decode('utf-8', 'replace'), r.stderr.decode('utf-8', 'replace')
+    stats = re.search(r'^cinch-alloc: .*\bpeak=(\d+).*\n?', err, re.MULTILINE)
+    said = (out or (err.replace(stats[0], '') if stats else err)).strip()
+    if r.returncode < 0:
+        said = f'stopped by signal {-r.returncode}'
+    return r.returncode, ' '.join(said.split())[:200], out, int(stats[1]) if stats else None
+
+
+def heap(ran, file):
+    """The peak of a run of pqread over `file`'s bytes, as a line, and whether it is over the bound."""
+    most = FLAT + PER_BYTE * len(file)
+    over = ran[3] is None or ran[3] > most
+    peak = 'not counted' if ran[3] is None else f'{ran[3]:,} bytes'
+    return f'peak heap {peak}{" OVER" if over else ""} (at most {most:,}, file {len(file):,})', over
+
+
+def runner():
+    """conformance/run.py as a module: its readings are in pqread's text form."""
+    spec = importlib.util.spec_from_file_location('conformance_run', pathlib.Path(__file__).with_name('run.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def reading(who, path, pq2ipc):
+    """`--read`: one reference's reading, in a process of its own."""
+    mod = runner()
+    try:
+        text = mod.reference(path) if who == 'pyarrow' else mod.crate_reference(pq2ipc, path, path.with_suffix('.arrow'))
+    except Exception as e:  # noqa: BLE001 -- any refusal is what is being asked
+        print(f'{type(e).__name__}: {e}')
+        return 2
+    print(text, end='')
+    return 0
+
+
+def main():
+    if sys.argv[1] == '--read':
+        return reading(sys.argv[2], pathlib.Path(sys.argv[3]), sys.argv[4])
+    pqread, report, pq2ipc = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
+    observe = '--observe' in sys.argv
+    where = report / 'malformed'
+    where.mkdir(parents=True, exist_ok=True)
+    def one(case):
+        """The lines of one case, and whether it failed."""
+        name, changed, reason, good, crafted = case
+        rows, faults = [], []
+        ok_file, bad_file = where / f'{name}.good.parquet', where / f'{name}.parquet'
+        ok_file.write_bytes(good)
+        bad_file.write_bytes(crafted)
+        ref = lambda who, f: run([sys.executable, '-I', __file__, '--read', who, str(f), pq2ipc])  # noqa: E731
+        ran = run([pqread, str(bad_file)])
+        code, said, text, _ = ran
+        used, over = heap(ran, crafted)
+        if observe:
+            rows.append(f'{name}: {changed}\n  pqread {"read it: " if code == 0 else ""}{said}\n  {used}')
+        else:
+            twin = run([pqread, str(ok_file)])
+            twin_used, twin_over = heap(twin, good)
+            if over or twin_over:
+                faults.append('more heap than the file justifies')
+            twin_ref = ref('pyarrow', ok_file)
+            if twin[0] != 0 or twin[2] != twin_ref[2]:
+                faults.append(f'well-formed file: ours {twin[1]!r}, pyarrow {twin_ref[1]!r}')
+            if code != 2 or reason not in text:
+                faults.append(f'not refused for {reason!r}')
+            rows.append(f'{"FAILED" if faults else "refused"} {name}: {changed}\n  ours: {said}\n  {used}\n  well-formed: {twin_used}'
+                        + ''.join(f'\n  {f}' for f in faults))
+            if name not in OURS_ONLY:
+                for who in ('pyarrow', 'parquet-rs'):
+                    c, s, _, _ = ref(who, bad_file)
+                    rows.append(f'  {who} {"read it: " if c == 0 else "refused: "}{s}')
+        for f in (ok_file, bad_file):
+            if f.stat().st_size > 1 << 16:
+                f.unlink()   # the mebibyte string: this script writes it again
+        return rows, bool(faults)
+
+    with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
+        done = list(pool.map(one, CASES))
+    rows, bad = [line for lines, _ in done for line in lines], sum(failed for _, failed in done)
+    if not observe:
+        rows.append(f'{len(CASES) - bad} of {len(CASES)} malformed files refused with their reason, their well-formed twins read as pyarrow reads them')
+    text = '\n'.join(rows) + '\n'
+    (report / ('malformed-before.txt' if observe else 'malformed-files.txt')).write_text(text)
+    print(text, end='')
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

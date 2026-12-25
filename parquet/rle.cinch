@@ -15,9 +15,10 @@
 -- both modules export `set-u8`.
 import data/bytes as data-bytes
 import data/nat as nat
-import parquet/bytes (le64-at, nat-of, set-le32, set-le64, set-u8, u8-at)
+import parquet/bytes (le64-at, nat-of, past, set-le32, set-le64, set-u8, times-within, u8-at)
 
-export uvarint, bits-at, put-slot, unpack-bits, rle-decode, dbp-decode, dbp-header, sign32, unpack-bits-wide
+export uvarint, bits-at, put-slot, unpack-bits, rle-decode, dbp-decode, dbp-header, sign32, unpack-bits-wide, run-take, runs-hold, dbp-holds,
+  field-of, pattern8, pattern32, zz, delta-next
 
 -- The loops below store with the bytes primitives directly, each under its own bound, rather
 -- than through parquet/bytes' `set-u8`, `set-le32` and `set-le64`: Stage 3 passes a `Bytes` to
@@ -25,13 +26,14 @@ export uvarint, bits-at, put-slot, unpack-bits, rle-decode, dbp-decode, dbp-head
 -- and decrement (Cinch's friction log, item 43). Stores outside loops use the helpers.
 
 -- | The unsigned varint at `pos`, before `end`, and the position after it;
--- the position is -1 when it does not end in time.
+-- the position is -1 when it does not end in time, or when `pos` is one
+-- such -1, so varints read one after another need one check, at the end.
 uvarint: Bytes -> I64 -> I64 -> (I64, I64)
 uvarint src pos end = uvarint-go src pos end 0 0 10
 
 uvarint-go: Bytes -> I64 -> I64 -> I64 -> I64 -> Nat -> (I64, I64)
 uvarint-go src p end shift acc k =
-  if k == 0 || end <= p then (acc, -1)
+  if k == 0 || p < 0 || end <= p then (acc, -1)
     else
       let b = u8-at src p in
       let acc2 = bit-or-i64 acc (wrapping-shl-i64 (bit-and-i64 b 127) (wrapping-i64-to-u32 shift)) in
@@ -70,7 +72,12 @@ packed-at: Bytes -> I64 -> I64 -> I64 -> I64 -> I64
 packed-at src base bw mask j =
   let bit = wrapping-mul-i64 j bw in
   let word = bits-at src (wrapping-add-i64 base (wrapping-shr-i64 bit 3)) in
-  bit-and-i64 (wrapping-u64-to-i64 (wrapping-shr-u64 (wrapping-i64-to-u64 word) (wrapping-i64-to-u32 (bit-and-i64 bit 7)))) mask
+  field-of word (bit-and-i64 bit 7) mask
+
+-- | The bits of `word` from bit `shift` up, as many as `mask` keeps.
+#[inline(always)]
+field-of: I64 -> I64 -> I64 -> I64
+field-of word shift mask = bit-and-i64 (wrapping-u64-to-i64 (wrapping-shr-u64 (wrapping-i64-to-u64 word) (wrapping-i64-to-u32 shift))) mask
 
 -- | Value `j` of `bw` bits, for any `bw` up to 64: a value wider than 56
 -- bits can reach a ninth byte.
@@ -263,6 +270,16 @@ unpack-u64 src base bw mask dst at j k =
       let _ = if 0 <= put-i && put-i <= wrapping-sub-i64 (data-bytes/len-i64 dst) 8 then data-bytes/store-le64-at dst put-i (wrapping-i64-to-u64 put-v) else () in
       unpack-u64 src base bw mask dst (wrapping-add-i64 at 8) (wrapping-add-i64 j 1) (k - 1)
 
+-- | Eight bytes, each the low byte of `v`.
+#[inline(always)]
+pattern8: I64 -> I64
+pattern8 v = wrapping-mul-i64 (bit-and-i64 v 255) 72340172838076673
+
+-- | Two 32-bit words, each the low half of `v`.
+#[inline(always)]
+pattern32: I64 -> I64
+pattern32 v = bit-or-i64 (bit-and-i64 v 4294967295) (wrapping-shl-i64 v 32)
+
 -- | `k` slots of `w` bytes from slot `s` set to `v`, eight bytes a store where the run
 -- allows, then one slot at a time.
 fill: Bytes -> I64 -> I64 -> I64 -> Nat -> Unit
@@ -271,8 +288,8 @@ fill dst s w v k =
   let start = wrapping-mul-i64 s w in
   let size = wrapping-mul-i64 n w in
   let words = wrapping-shr-i64 size 3 in
-  let pattern = if eq-i64 w 1 then wrapping-mul-i64 (bit-and-i64 v 255) 72340172838076673
-                else if eq-i64 w 4 then bit-or-i64 (bit-and-i64 v 4294967295) (wrapping-shl-i64 v 32)
+  let pattern = if eq-i64 w 1 then pattern8 v
+                else if eq-i64 w 4 then pattern32 v
                 else v in
   let _ = fill-words dst start pattern (nat-of words) in
   let done = wrapping-shl-i64 words 3 in
@@ -316,25 +333,50 @@ rle-go src pos end bw n dst at w done k =
       let h = pair-a hv in
       let p = pair-b hv in
       let left = wrapping-sub-i64 n done in
-      if p < 0 then done
+      if p < 0 || left < 0 then done
         else if eq-i64 (bit-and-i64 h 1) 1 then
           let groups = wrapping-shr-i64 h 1 in
-          let bytes = wrapping-mul-i64 groups bw in
-          let vals = wrapping-mul-i64 groups 8 in
-          let take = if vals < left then vals else left in
-          if bytes < 0 || wrapping-sub-i64 end p < bytes then done
+          let bytes = times-within groups bw (wrapping-sub-i64 end p) in
+          -- The eightfold is taken only where it cannot wrap.
+          let take = run-take (if groups <= wrapping-shr-i64 left 3 then wrapping-shl-i64 groups 3 else left) left in
+          if bytes < 0 then done
             else
               let _ = unpack-bits src p bw dst (wrapping-add-i64 at done) w take in
-              rle-go src (wrapping-add-i64 p bytes) end bw n dst at w (wrapping-add-i64 done take) (k - 1)
+              rle-go src (past p bytes) end bw n dst at w (past done take) (k - 1)
         else
           let run = wrapping-shr-i64 h 1 in
           let vbytes = wrapping-shr-i64 (wrapping-add-i64 bw 7) 3 in
-          let take = if run < left then run else left in
-          if wrapping-sub-i64 end p < vbytes then done
+          let take = run-take run left in
+          if run < 0 || wrapping-sub-i64 end p < vbytes then done
             else
               let v = bit-and-i64 (bits-at src p) (mask-of (wrapping-mul-i64 vbytes 8)) in
               let _ = fill dst (wrapping-add-i64 at done) w v (nat-of take) in
-              rle-go src (wrapping-add-i64 p vbytes) end bw n dst at w (wrapping-add-i64 done take) (k - 1)
+              rle-go src (past p vbytes) end bw n dst at w (past done take) (k - 1)
+
+-- | Whether the hybrid in [pos, end) holds `n` values of `bw` bits, found from its runs' headers
+-- alone: asked before room is made for them. Values of 0 bits take no bytes, so any number is held.
+runs-hold: Bytes -> I64 -> I64 -> I64 -> I64 -> Bool
+runs-hold src pos end bw n = eq-i64 bw 0 || runs-hold-go src pos end bw n (nat-of n)
+
+runs-hold-go: Bytes -> I64 -> I64 -> I64 -> I64 -> Nat -> Bool
+runs-hold-go src pos end bw left k =
+  if left <= 0 then True
+    else if k == 0 || end <= pos then False
+    else
+      let hv = uvarint src pos end in
+      let h = pair-a hv in
+      let p = pair-b hv in
+      let run = wrapping-shr-i64 h 1 in
+      let packed = eq-i64 (bit-and-i64 h 1) 1 in
+      let size = if packed then times-within run bw (wrapping-sub-i64 end p) else wrapping-shr-i64 (wrapping-add-i64 bw 7) 3 in
+      if p < 0 || run < 0 || size < 0 || wrapping-sub-i64 end p < size then False
+        else if (if packed then wrapping-shr-i64 (wrapping-add-i64 left 7) 3 else left) <= run then True
+        else runs-hold-go src (past p size) end bw (wrapping-sub-i64 left (if packed then wrapping-shl-i64 run 3 else run)) (k - 1)
+
+-- | How many values a run of `run` gives where `left` are wanted: never fewer than 0 or more
+-- than `left`, which its type states.
+run-take: (0 <= left) => (run: I64) -> (left: I64) -> { r: I64 | 0 <= r && r <= left }
+run-take run left = if 0 <= run && run <= left then run else left
 
 pair-a: (I64, I64) -> I64
 pair-a p = case p of
@@ -354,9 +396,23 @@ dbp-header src pos end =
   let c = uvarint src (pair-b b) end in
   if pair-b c < 0 then (0, -1) else (pair-a c, pair-b c)
 
+-- | Whether a DELTA_BINARY_PACKED run in [pos, end) states at least `n` values and has the bytes
+-- its blocks take at the least, a minimum delta and a width per miniblock: asked before room is
+-- made for them.
+dbp-holds: Bytes -> I64 -> I64 -> I64 -> Bool
+dbp-holds src pos end n =
+  let a = uvarint src pos end in
+  let b = uvarint src (pair-b a) end in
+  let c = uvarint src (pair-b b) end in
+  let p = pair-b c in
+  if p < 0 || pair-a a <= 0 || pair-a c < n then False
+    else n <= 1 || 0 <= times-within (wrapping-add-i64 (div-or-zero (wrapping-sub-i64 n 2) (pair-a a)) 1)
+                                     (wrapping-add-i64 (pair-a b) 1) (wrapping-sub-i64 end p)
+
 -- | A DELTA_BINARY_PACKED run from `pos` into slots from `at` of `w` bytes
 -- (4 wraps each value to 32 bits), at most `cap` of them: (values written,
--- position after the last miniblock read, -1 on error). The header gives
+-- position after the last miniblock read, -1 on error or when the run holds
+-- more than `cap`, so what follows it is not found). The header gives
 -- the block size, miniblocks per block, the total count and the first value;
 -- each block, a minimum delta and a bit width per miniblock. A miniblock
 -- with no values left in it is not stored.
@@ -383,15 +439,16 @@ dbp-decode src pos end dst at w cap =
       let _ = set-le64 st 8 1 in
       let _ = set-le64 st 16 p in
       let _ = dbp-blocks src end dst at w total per minis st (nat-of total) in
-      if ne-i64 (le64-at st 24) 0 then (le64-at st 8, -1) else (le64-at st 8, le64-at st 16)
+      if ne-i64 (le64-at st 24) 0 || cap < total0 then (le64-at st 8, -1) else (le64-at st 8, le64-at st 16)
 
 div-or-zero: I64 -> I64 -> I64
 div-or-zero a b = case checked-div-i64 a b of
   Some q -> q
   None -> 0
 
+-- | The signed number a zigzag varint holds.
 zz: I64 -> I64
-zz n = bit-xor-i64 (wrapping-u64-to-i64 (wrapping-shr-u64 (wrapping-i64-to-u64 n) 1)) (wrapping-neg-i64 (bit-and-i64 n 1))
+zz n = bit-xor-i64 (wrapping-u64-to-i64 (wrapping-shr-u64 (wrapping-i64-to-u64 n) 1)) (wrapping-sub-i64 0 (bit-and-i64 n 1))
 
 -- | Blocks until `total` values are written. A block writes at least one.
 dbp-blocks: Bytes -> I64 -> Bytes -> I64 -> I64 -> I64 -> I64 -> I64 -> Bytes -> Nat -> Unit
@@ -404,7 +461,7 @@ dbp-blocks src end dst at w total per minis st k =
       let q = pair-b md in
       if q < 0 || wrapping-sub-i64 end q < minis then set-le64 st 24 1
         else
-          let _ = set-le64 st 16 (wrapping-add-i64 q minis) in
+          let _ = set-le64 st 16 (past q minis) in
           let _ = dbp-minis src end dst at w total per q (zz (pair-a md)) st 0 (nat-of minis) in
           dbp-blocks src end dst at w total per minis st (k - 1)
 
@@ -416,16 +473,16 @@ dbp-minis src end dst at w total per widths min-delta st m k =
     else
       let bw = u8-at src (wrapping-add-i64 widths m) in
       let p = le64-at st 16 in
-      let bytes = wrapping-mul-i64 per bw in
-      let size = wrapping-shr-i64 bytes 3 in
-      if 64 < bw || wrapping-sub-i64 end p < size then set-le64 st 24 1
+      -- `per` is a multiple of 32, so its values take `per / 8 * bw` bytes exactly.
+      let size = times-within (wrapping-shr-i64 per 3) bw (wrapping-sub-i64 end p) in
+      let left = wrapping-sub-i64 total done in
+      if 64 < bw || size < 0 || left < 0 then set-le64 st 24 1
         else
-          let left = wrapping-sub-i64 total done in
-          let cnt = if per < left then per else left in
+          let cnt = run-take per left in
           let last = dbp-values src p bw min-delta dst at w done (le64-at st 0) 0 (nat-of cnt) in
           let _ = set-le64 st 0 last in
-          let _ = set-le64 st 8 (wrapping-add-i64 done cnt) in
-          let _ = set-le64 st 16 (wrapping-add-i64 p size) in
+          let _ = set-le64 st 8 (past done cnt) in
+          let _ = set-le64 st 16 (past p size) in
           dbp-minis src end dst at w total per widths min-delta st (wrapping-add-i64 m 1) (k - 1)
 
 -- | `k` deltas of one miniblock added up from `last`, written from slot
@@ -434,10 +491,16 @@ dbp-values: Bytes -> I64 -> I64 -> I64 -> Bytes -> I64 -> I64 -> I64 -> I64 -> I
 dbp-values src base bw min-delta dst at w done last j k =
   if k == 0 then last
     else
-      let v0 = wrapping-add-i64 last (wrapping-add-i64 min-delta (unpack-bits-wide src base bw j)) in
+      let v0 = delta-next last min-delta (unpack-bits-wide src base bw j) in
       let v = if eq-i64 w 4 then sign32 v0 else v0 in
       let _ = put-slot dst (wrapping-add-i64 at (wrapping-add-i64 done j)) w v in
       dbp-values src base bw min-delta dst at w done v (wrapping-add-i64 j 1) (k - 1)
+
+-- | The value after `last`, from a miniblock's least delta and the difference stored over it. A
+-- 32-bit column's is the low half of this (`sign32`).
+#[inline(always)]
+delta-next: I64 -> I64 -> I64 -> I64
+delta-next last min-delta d = wrapping-add-i64 last (wrapping-add-i64 min-delta d)
 
 -- | The low 32 bits of `x`, sign-extended.
 sign32: I64 -> I64
