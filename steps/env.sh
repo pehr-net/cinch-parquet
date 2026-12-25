@@ -54,3 +54,8 @@ own_driver() {
     --target-dir "$PORT_CACHE/driver/target" --bin cinch-project "${features[@]}" || return
   CINCH_PROJECT="$PORT_CACHE/driver/target/release/cinch-project"
 }
+
+# The other repositories this run read and their commits, as bench/compare.py's --source words.
+source_args() {
+  python3 -I -c 'import json, os; print(" ".join(f"--source {n}={c}" for n, c in json.loads(os.environ.get("PORT_SOURCES") or "{}").items()))'
+}

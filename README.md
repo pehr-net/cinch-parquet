@@ -143,8 +143,8 @@ crate's Arrow reader (60.2.0) and pyarrow (Debian's 23.0.1, `ParquetFile.read` w
 cinch-bindings' `crates` and `pypi` routes (`bench/routes.cinch`), as cinch-protobuf does: the
 crate through `competitors/`' `read` and `pages`, the plain Rust a program writes around its
 reader, and pyarrow call by call, as a Python program calls it. Each file is held once on each
-side before the rounds, so no timed call copies it. Each library is timed by the runtime's
-monotonic clock around one call, and all must give the same answer:
+side before the rounds, so no timed call copies it. Each library is timed around one call, by the
+wall clock and by its CPU time, in ten launches of the program, and all must give the same answer:
 
 ```
 run.py compare
@@ -152,11 +152,13 @@ run.py compare
 
 The input is one table of 1,000,000 rows in row groups of 131,072 (`bench/make.py`: an int64
 key, a nullable int32, a double, a short random string, a string of 50 values and a list of 0
-to 4 int32), written by pyarrow once per codec. Every library reads the same bytes from memory.
+to 4 int32), written by pyarrow once per codec. The gzip file holds the first row group alone,
+since the standard library's gzip takes seconds for each. Every library reads the same bytes from
+memory.
 
-- **read:CODEC**: the file read into Arrow, one record batch per row group; the answer adds
+- **read/CODEC**: the file read into Arrow, one record batch per row group; the answer adds
   each column's length less its nulls. On the uncompressed file this is decoding alone.
-- **pages:CODEC**: every page decompressed and nothing decoded; the answer is the bytes the
+- **pages/CODEC**: every page decompressed and nothing decoded; the answer is the bytes the
   pages make. pyarrow has no page-level API, so only this reader and the crate run it.
 
 None of the three has a reader that trusts a file, but they do not check the same things
@@ -173,7 +175,7 @@ below are not yet an equal comparison, and the difference favours this reader:
   checksums: the crate's `crc` feature is off here, and pyarrow's check is off by default.
 
 What these checks cost has not been measured. The next record will be of a reader that checks UTF-8
-as the crate does. The `pages` cases check alike, but for the stated size of an uncompressed page,
+as the crate does, against the crate built with `simdutf8`, its default, which the record below lacks. The `pages` cases check alike, but for the stated size of an uncompressed page,
 which only this reader compares. The codecs are each library's own: Cinch's standard library here,
 snap, flate2 over zlib-rs, lz4_flex and the zstd C library in the crate, Arrow C++'s in pyarrow.
 

@@ -24,8 +24,9 @@ path = "src/bin/pq2ipc.rs"
 # Apache-2.0. Apache Arrow's Rust Parquet implementation, at the arrow-rs release cinch-arrow's
 # competitors use (60). Its codecs: snap, lz4_flex, flate2 over zlib-rs, brotli are Rust; zstd
 # is a binding over the C library, since the crate offers no Rust-native Zstandard backend,
-# and the reference must read the zstd-compressed files.
-parquet = { version = "60", default-features = false, features = ["arrow", "snap", "zstd", "lz4", "flate2", "flate2-zlib-rs", "brotli"] }
+# and the reference must read the zstd-compressed files. simdutf8 (MIT or Apache-2.0) is on by
+# default in the crate: it checks that text is UTF-8.
+parquet = { version = "60", default-features = false, features = ["arrow", "snap", "zstd", "lz4", "flate2", "flate2-zlib-rs", "brotli", "simdutf8"] }
 # Apache-2.0. The arrays the reader yields, for the answer compare.cinch checks.
 arrow-array = "60"
 # Apache-2.0. Arrow's IPC file format, which pq2ipc writes.
