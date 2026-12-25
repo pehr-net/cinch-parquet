@@ -107,6 +107,11 @@ judged.
 exact wording, with what is left out, is in `port.json` under `proofs`; what they rest on is under
 `environment`.
 
+**That record is an older commit's, and its compiler carried two patches, 0003 and 0009, now held
+back:** each could keep a proof about a buffer's contents after the buffer was written. By reading, no
+claim below is of that kind: they speak of lengths and of integers. `8280ef8` passed all nine on Cinch
+`dd48b4847` with no patches; the commits since have not been checked.
+
 | Claim | State | In short |
 | --- | --- | --- |
 | `parser/bounds`, `parser/no-fault` | Proved | No footer or page header makes the metadata parser read out of bounds or trap |
