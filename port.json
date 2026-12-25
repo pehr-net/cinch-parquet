@@ -9,6 +9,7 @@
   "bitcheck.cinch",
   "compare.cinch",
   "profile.cinch",
+  "cinch-parquet.cinch",
   "parquet",
   "proofs",
   "tests",
@@ -19,11 +20,23 @@
   "competitors/src",
   "routes/crates"
  ],
+ "exports": {
+  "module": "cinch-parquet.cinch",
+  "cases": "conformance/routes"
+ },
  "sources": {
   "cinch-arrow": {
    "ship": [
     "arrow/array.cinch",
-    "arrow/buf.cinch"
+    "arrow/buf.cinch",
+    "arrow/endian.cinch",
+    "arrow/ipc.cinch",
+    "arrow/metadata.cinch"
+   ]
+  },
+  "cinch-flatbuffers": {
+   "ship": [
+    "flatbuffers"
    ]
   },
   "cinch-bindings": {
