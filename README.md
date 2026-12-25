@@ -16,9 +16,9 @@ projects, or the Cinch project. Where this reader and the format disagree, the b
 
 ## What works
 
-The results in this README are of builds before the changes `docs/specification.md` lists as a1 to
-a10. With those changes the reader builds and refuses the crafted files, but
-the corpus has not been read again and the proofs have not been checked again.
+The conformance and proof results below are of one commit, `b25145f`, on Cinch `dd48b4847` with no
+patches (cincha, 2026-12-25). The speed figures are older, and say of what. Not checked: files from
+writers beyond those named, fuzzing, and memory for all of a file's buffers together.
 
 | Part | State | How it is checked |
 | --- | --- | --- |
@@ -35,8 +35,9 @@ the corpus has not been read again and the proofs have not been checked again.
 | Benchmarks against the `parquet` crate and pyarrow | Written | "Speed" |
 
 **Conformance: all 84 parquet-testing files that a reference reads give the same schema and the
-same values here** (`run.py conformance`; 102 files at parquet-testing `dd09f358`; Stage 3 at Cinch `078988572`
-with the patch series, cinch-arrow `55ed7d4`, chatg, 2026-12-24).
+same values here** (`run.py conformance`; 102 files at parquet-testing `dd09f358`; cinch-arrow `55ed7d4`),
+and all 212 files and codecs written read back the same in pyarrow. The counts, crafted files
+included, are in [conformance/result.json](conformance/result.json).
 `conformance/run.py` reads each file with `pqread` and with a reference, and compares their
 text; the per-file outcomes land in `scratch/conformance/summary.txt`. The reference is pyarrow
 23.0.1 (Debian's `python3-pyarrow`), which reads 78 of the files. For a file pyarrow refuses,
@@ -79,17 +80,14 @@ the file and the table in memory), and malformed input beyond the next section's
 A page's counts and widths are claims, checked before anything is made or moved by them. A file
 that fails a check is refused with an error naming the column, never read as other values.
 
-- **42 crafted files are to be refused, each for its own reason, and 9 read as the specification
-  says** (`conformance/malformed.py`). 17 of the refusals and the 9 readings came with
-  [docs/specification.md](docs/specification.md) and have not been run yet; what follows is of the
-  26 files run before them. In each a count, width or length is changed in a well-formed file, which
-  is read beside it. They claim run
+- **42 crafted files are refused, each for its own reason, and 11 read as the specification
+  says** (`conformance/malformed.py`; [docs/specification.md](docs/specification.md) has the rules).
+  In each of the 42 a count, width or length is changed in a well-formed file, which is read beside
+  it. They claim run
   sizes that overflow, up to 2^61 values, levels above their maximum, columns of unequal length,
   a schema nested 100,000 deep, and buffers of 200 MB and 2 GB from about 100 bytes. The reader's
   peak heap, by the runtime's own count, stays within 256 KiB and 128 bytes for each byte of the
-  file (Stage 3 at Cinch
-  `078988572` with the patch series, chatg, 2026-12-24). The false buffer sizes cost at most
-  141 KB, measured on `pqnames/plain-guards` at plain `dd48b4847`. This is a list of cases, not fuzzing.
+  file. This is a list of cases, not fuzzing.
 - **A buffer for a page's values is at most 2,147,483,647 bytes** with `read-parquet`;
   `read-parquet-limit` takes the limit. It holds for each buffer, not for their sum. A value
   counts for its own width, for at least 4 bytes, and for at least 8 in a byte array, so at the
@@ -103,14 +101,9 @@ judged.
 ## Proofs
 
 `run.py prove` has Stage 3 check nine claims, and refuse at least one false version of each
-([proofs/result.json](proofs/result.json): Cinch `078988572` with the patch series, chatg, 2026-12-24). The
+([proofs/result.json](proofs/result.json)), on Cinch without patches. The
 exact wording, with what is left out, is in `port.json` under `proofs`; what they rest on is under
 `environment`.
-
-**That record is an older commit's, and its compiler carried two patches, 0003 and 0009, now held
-back:** each could keep a proof about a buffer's contents after the buffer was written. By reading, no
-claim below is of that kind: they speak of lengths and of integers. `8280ef8` passed all nine on Cinch
-`dd48b4847` with no patches; the commits since have not been checked.
 
 | Claim | State | In short |
 | --- | --- | --- |
@@ -210,13 +203,13 @@ table shape: what it tells is where the time goes, not how other files will fare
   run.py --target girdwood conformance      # any step on chatg rather than cincha
   ```
 
-- **The compiler of record is Stage 3** at upstream with cinch-patch-series' patches, driven by
+- **The compiler of record is Stage 3** at upstream, driven by
   cinch-bindings' `cinch-project`, the `$CINCH_STAGE3` and `$CINCH_PROJECT` the runner gives. The
   figures that count are its.
-- **It needs cinch-patch-series' 0013 to build.** The bounds guards compare in `I64`
-  (`i <= wrapping-sub-i64 len 4`), which plain Cinch does not take as evidence for a load. The
-  branch `pqnames/plain-guards` builds without patches, at 2.1 times the instructions for the
-  uncompressed bench file.
+- **It builds without patches.** The bounds of a page are tested once and carried in the types of
+  what reads it. That costs speed: reading the uncompressed bench file takes 4,614 million
+  instructions, against 1,926 million for an older form, which compares in `I64` and needs
+  cinch-patch-series' 0013, built with that series.
 - **cinch-arrow is used, never edited or copied.** Its Cinch modules are shipped by path
   from `../cinch-arrow` as they stand. A change this reader needs there goes to the session
   working in cinch-arrow, as a note.
