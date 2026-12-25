@@ -397,15 +397,15 @@ spread-go l e r c out i s v k =
           let w = c.ow in
           -- inline store, friction 43: back to the helper once patched
           let _ = if eq-i64 c.mode 0 && eq-i64 w 4 then
-                    let x = le32-at l.vals (wrapping-mul-i64 v 4) in
-                    let o = wrapping-mul-i64 s 4 in
+                    let word4 = le32-at l.vals (wrapping-mul-i64 v 4) in
+                    let at4 = wrapping-mul-i64 s 4 in
                     let out-last4 = last4 out in
-                    if 0 <= o && o <= out-last4 then data-bytes/store-le32-at out o (wrapping-i64-to-u32 x) else ()
+                    if 0 <= at4 && at4 <= out-last4 then data-bytes/store-le32-at out at4 (wrapping-i64-to-u32 word4) else ()
                   else if eq-i64 c.mode 0 && eq-i64 w 8 then
-                    let x = le64-at l.vals (wrapping-mul-i64 v 8) in
-                    let o = wrapping-mul-i64 s 8 in
+                    let word8 = le64-at l.vals (wrapping-mul-i64 v 8) in
+                    let at8 = wrapping-mul-i64 s 8 in
                     let out-last8 = last8 out in
-                    if 0 <= o && o <= out-last8 then data-bytes/store-le64-at out o (wrapping-i64-to-u64 x) else ()
+                    if 0 <= at8 && at8 <= out-last8 then data-bytes/store-le64-at out at8 (wrapping-i64-to-u64 word8) else ()
                   else put l c out s v in
           spread-go l e r c out (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) (wrapping-add-i64 v 1) (k - 1)
         else spread-go l e r c out (wrapping-add-i64 i 1) (wrapping-add-i64 s 1) v (k - 1)

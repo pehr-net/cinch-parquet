@@ -201,6 +201,15 @@
    "obligation-generation": {
     "relied_on_by": "every claim"
    },
+   "source-meaning": {
+    "relied_on_by": "every claim"
+   },
+   "termination-checker": {
+    "not_relied_on": "no claim says that the reader always returns, no proof here is about a recursive function, and no loop states a measure of its own with #[decreases]: each counts a Nat down to 0"
+   },
+   "new-buffer-is-zero": {
+    "not_relied_on": "no claim speaks of an output byte the program does not write. The slots of nulls and their bits in a bitmap are such bytes: conformance reads the bits back, and no proof covers them"
+   },
    "arithmetic-checker": {
     "relied_on_by": [
      "parser/bounds",
