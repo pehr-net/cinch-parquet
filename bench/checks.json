@@ -1,9 +1,10 @@
 {
- "read:none": {
+ "*": {
   "cinch-parquet": {
    "checks": [
     "lengths",
     "decompressed size",
+    "gzip checksum",
     "level counts",
     "dictionary indices"
    ],
@@ -12,6 +13,8 @@
   "parquet-rs": {
    "checks": [
     "lengths",
+    "decompressed size",
+    "gzip checksum",
     "level counts",
     "dictionary indices",
     "row starts",
@@ -23,6 +26,8 @@
   "pyarrow": {
    "checks": [
     "lengths",
+    "decompressed size",
+    "gzip checksum",
     "level counts",
     "level range",
     "dictionary indices",
@@ -36,155 +41,54 @@
   "cinch-parquet": {
    "checks": [
     "lengths",
-    "decompressed size"
+    "decompressed size",
+    "gzip checksum"
    ],
    "read": "bench/pages.cinch and parquet/codec.cinch at 141838243, the commit timed"
   },
   "parquet-rs": {
    "checks": [
-    "lengths"
+    "lengths",
+    "decompressed size",
+    "gzip checksum"
    ],
    "read": "parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page"
-  }
- },
- "read:snappy": {
-  "cinch-parquet": {
-   "checks": [
-    "lengths",
-    "decompressed size",
-    "level counts",
-    "dictionary indices"
-   ],
-   "read": "parquet/column.cinch and parquet/codec.cinch at 141838243, the commit timed"
-  },
-  "parquet-rs": {
-   "checks": [
-    "lengths",
-    "decompressed size",
-    "level counts",
-    "dictionary indices",
-    "row starts",
-    "equal column lengths",
-    "UTF-8"
-   ],
-   "read": "parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, src/column/reader.rs, src/arrow/array_reader, src/arrow/buffer/offset_buffer.rs"
-  },
-  "pyarrow": {
-   "checks": [
-    "lengths",
-    "decompressed size",
-    "level counts",
-    "level range",
-    "dictionary indices",
-    "row starts",
-    "equal column lengths"
-   ],
-   "read": "Arrow C++ 23.0.1: cpp/src/parquet/column_reader.cc, decoder.cc, arrow/reader.cc and arrow/reader_internal.cc; page_checksum_verification is off by default"
   }
  },
  "pages:snappy": {
   "cinch-parquet": {
    "checks": [
     "lengths",
-    "decompressed size"
+    "decompressed size",
+    "gzip checksum"
    ],
    "read": "bench/pages.cinch and parquet/codec.cinch at 141838243, the commit timed"
   },
   "parquet-rs": {
    "checks": [
     "lengths",
-    "decompressed size"
+    "decompressed size",
+    "gzip checksum"
    ],
    "read": "parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page"
-  }
- },
- "read:zstd": {
-  "cinch-parquet": {
-   "checks": [
-    "lengths",
-    "decompressed size",
-    "level counts",
-    "dictionary indices"
-   ],
-   "read": "parquet/column.cinch and parquet/codec.cinch at 141838243, the commit timed"
-  },
-  "parquet-rs": {
-   "checks": [
-    "lengths",
-    "decompressed size",
-    "level counts",
-    "dictionary indices",
-    "row starts",
-    "equal column lengths",
-    "UTF-8"
-   ],
-   "read": "parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, src/column/reader.rs, src/arrow/array_reader, src/arrow/buffer/offset_buffer.rs"
-  },
-  "pyarrow": {
-   "checks": [
-    "lengths",
-    "decompressed size",
-    "level counts",
-    "level range",
-    "dictionary indices",
-    "row starts",
-    "equal column lengths"
-   ],
-   "read": "Arrow C++ 23.0.1: cpp/src/parquet/column_reader.cc, decoder.cc, arrow/reader.cc and arrow/reader_internal.cc; page_checksum_verification is off by default"
   }
  },
  "pages:zstd": {
   "cinch-parquet": {
    "checks": [
     "lengths",
-    "decompressed size"
+    "decompressed size",
+    "gzip checksum"
    ],
    "read": "bench/pages.cinch and parquet/codec.cinch at 141838243, the commit timed"
   },
   "parquet-rs": {
    "checks": [
     "lengths",
-    "decompressed size"
+    "decompressed size",
+    "gzip checksum"
    ],
    "read": "parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page"
-  }
- },
- "read:gzip": {
-  "cinch-parquet": {
-   "checks": [
-    "lengths",
-    "decompressed size",
-    "gzip checksum",
-    "level counts",
-    "dictionary indices"
-   ],
-   "read": "parquet/column.cinch and parquet/codec.cinch at 141838243, the commit timed"
-  },
-  "parquet-rs": {
-   "checks": [
-    "lengths",
-    "decompressed size",
-    "gzip checksum",
-    "level counts",
-    "dictionary indices",
-    "row starts",
-    "equal column lengths",
-    "UTF-8"
-   ],
-   "read": "parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, src/column/reader.rs, src/arrow/array_reader, src/arrow/buffer/offset_buffer.rs"
-  },
-  "pyarrow": {
-   "checks": [
-    "lengths",
-    "decompressed size",
-    "gzip checksum",
-    "level counts",
-    "level range",
-    "dictionary indices",
-    "row starts",
-    "equal column lengths"
-   ],
-   "read": "Arrow C++ 23.0.1: cpp/src/parquet/column_reader.cc, decoder.cc, arrow/reader.cc and arrow/reader_internal.cc; page_checksum_verification is off by default"
   }
  },
  "pages:gzip": {
@@ -205,53 +109,20 @@
    "read": "parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page"
   }
  },
- "read:lz4": {
-  "cinch-parquet": {
-   "checks": [
-    "lengths",
-    "decompressed size",
-    "level counts",
-    "dictionary indices"
-   ],
-   "read": "parquet/column.cinch and parquet/codec.cinch at 141838243, the commit timed"
-  },
-  "parquet-rs": {
-   "checks": [
-    "lengths",
-    "decompressed size",
-    "level counts",
-    "dictionary indices",
-    "row starts",
-    "equal column lengths",
-    "UTF-8"
-   ],
-   "read": "parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, src/column/reader.rs, src/arrow/array_reader, src/arrow/buffer/offset_buffer.rs"
-  },
-  "pyarrow": {
-   "checks": [
-    "lengths",
-    "decompressed size",
-    "level counts",
-    "level range",
-    "dictionary indices",
-    "row starts",
-    "equal column lengths"
-   ],
-   "read": "Arrow C++ 23.0.1: cpp/src/parquet/column_reader.cc, decoder.cc, arrow/reader.cc and arrow/reader_internal.cc; page_checksum_verification is off by default"
-  }
- },
  "pages:lz4": {
   "cinch-parquet": {
    "checks": [
     "lengths",
-    "decompressed size"
+    "decompressed size",
+    "gzip checksum"
    ],
    "read": "bench/pages.cinch and parquet/codec.cinch at 141838243, the commit timed"
   },
   "parquet-rs": {
    "checks": [
     "lengths",
-    "decompressed size"
+    "decompressed size",
+    "gzip checksum"
    ],
    "read": "parquet 60.2.0 without its crc feature: src/file/serialized_reader.rs, decode_page"
   }
