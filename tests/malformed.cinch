@@ -59,11 +59,29 @@ run-good =
   let n = rle-decode (from-list [16, 5]) 0 2 3 8 dst 0 1 in
   eq-i64 n 8 && eq-i64 (u8-at dst 0) 5 && eq-i64 (u8-at dst 7) 5
 
+-- | A repeated run of eight values of 1 bit whose byte holds 3.
+run-value-wide: Bool
+run-value-wide = eq-i64 (rle-decode (from-list [16, 3]) 0 2 1 8 (data-bytes/new 8) 0 1) 0
+
+-- | Blocks of 1152 values in 35 miniblocks, which does not divide: 32 values each and 32 over.
+miniblocks-uneven: Bool
+miniblocks-uneven =
+  let b = data-bytes/new 64 in
+  let _ = put-each b 0 [128, 9, 35, 2, 0, 0] in
+  eq-i64 (second (dbp-decode b 0 64 (data-bytes/new 64) 0 8 2)) -1
+
+-- | The same run in 36 miniblocks, well formed.
+miniblocks-even: Bool
+miniblocks-even =
+  let b = data-bytes/new 64 in
+  let _ = put-each b 0 [128, 9, 36, 2, 0, 0] in
+  eq-i64 (second (dbp-decode b 0 64 (data-bytes/new 64) 0 8 2)) 42
+
 -- | A chunk of 2^61 PLAIN doubles, 2^64 bytes, in an empty page.
 plain-wraps: Bool
 plain-wraps =
   let file = from-list [80, 65, 82, 49, 21, 0, 21, 0, 21, 0, 44, 21, 128, 128, 128, 128, 128, 128, 128, 128, 64, 21, 0, 0, 0] in
-  let cm = ColMeta { cptype = 5, codec = 0, nvalues = wrapping-shl-i64 1 61, uncompressed = 0, compressed = 21, data-offset = 4, dict-offset = -1 } in
+  let cm = ColMeta { cptype = 5, codec = 0, nvalues = wrapping-shl-i64 1 61, uncompressed = 0, compressed = 21, data-offset = 4, dict-offset = -1, elsewhere = "" } in
   case read-chunk 2147483647 file cm 5 0 0 0 of
     Err _ -> True
     Ok _ -> False
@@ -74,7 +92,7 @@ int32-under: I64 -> I64
 int32-under lim =
   let file = data-bytes/new 4020 in
   let _ = put-each file 0 [80, 65, 82, 49, 21, 0, 21, 192, 62, 21, 192, 62, 44, 21, 208, 15, 21, 0, 0, 0] in
-  let cm = ColMeta { cptype = 1, codec = 0, nvalues = 1000, uncompressed = 4016, compressed = 4016, data-offset = 4, dict-offset = -1 } in
+  let cm = ColMeta { cptype = 1, codec = 0, nvalues = 1000, uncompressed = 4016, compressed = 4016, data-offset = 4, dict-offset = -1, elsewhere = "" } in
   case read-chunk lim file cm 1 0 0 0 of
     Err _ -> -1
     Ok l -> l.lcount
@@ -82,6 +100,21 @@ int32-under lim =
 -- | Four-byte values count four bytes each against the limit, and no fewer.
 int32-share: Bool
 int32-share = eq-i64 (int32-under 4008) 1000 && eq-i64 (int32-under 4003) -1
+
+-- | Why a chunk of `n` levels is refused, its column repeated or not, under a limit of 2^62 bytes.
+many-levels: I64 -> I64 -> String
+many-levels n maxrep =
+  let cm = ColMeta { cptype = 1, codec = 0, nvalues = n, uncompressed = 0, compressed = 0, data-offset = 4, dict-offset = -1, elsewhere = "" } in
+  case read-chunk (wrapping-shl-i64 1 62) (data-bytes/new 20) cm 1 0 maxrep maxrep of
+    Err e -> e
+    Ok _ -> ""
+
+-- | A repeated column's levels are at most what a list's 32-bit offsets count.
+offsets-reach: Bool
+offsets-reach =
+  many-levels 2147483648 1 == "column chunk holds more levels than 32-bit offsets count"
+    && many-levels 2147483647 1 == "column chunk ends after 0 of 2147483647"
+    && many-levels 2147483648 0 == "column chunk ends after 0 of 2147483648"
 
 -- | A boolean, a byte array, and fixed-length ones of 1, 4 and 16 bytes.
 shares: Bool
@@ -136,9 +169,13 @@ cases =
   , ("a bit-packed run whose size passes 64 bits", run-wraps)
   , ("a repeated run of negative length", run-negative)
   , ("a repeated run, well formed", run-good)
+  , ("a repeated value wider than its bits", run-value-wide)
+  , ("miniblocks that do not divide their block", miniblocks-uneven)
+  , ("miniblocks that do, well formed", miniblocks-even)
   , ("PLAIN values whose size passes 64 bits", plain-wraps)
   , ("int32 values against a limit", int32-share)
   , ("the bytes a value counts for", shares)
+  , ("levels past a list's offsets", offsets-reach)
   , ("structs nested 40 deep", nested)
   , ("a footer list of 2,000,000 elements", long-list)
   ]
@@ -147,6 +184,6 @@ main: [IO] Int
 main = do
   bad <- failed cases 0
   if bad == 0 then do
-      _ <- say "11 of 11 malformed-input cases hold"
+      _ <- say "15 of 15 malformed-input cases hold"
       0
     else 1

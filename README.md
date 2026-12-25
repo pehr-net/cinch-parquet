@@ -7,12 +7,18 @@ codec Cinch's standard library decodes, and nested data (lists, maps, structs) a
 definition and repetition levels. A writer writes flat tables back. It is one of the
 Cinch Ports, the first of our three Cinch projects (cinch-arrow's README, "Three projects").
 
-**An independent implementation, owned by Pehr Anderson.** It is written from the Parquet
-format specification (apache/parquet-format) and checked against Apache's own test files; it
-is not affiliated with or endorsed by the Apache Software Foundation, the Parquet or Arrow
+**An independent implementation, owned by Pehr Anderson.** No source of another
+Parquet implementation was opened while it was written ([NOTICE](NOTICE) says what it was written
+from). It has since been read against the format's specification, rule by rule
+([docs/specification.md](docs/specification.md)), and it is tested against Apache's own test
+files. It is not affiliated with or endorsed by the Apache Software Foundation, the Parquet or Arrow
 projects, or the Cinch project. Where this reader and the format disagree, the bug is ours.
 
 ## What works
+
+The conformance and proof results below are of one commit, `3d61fee`, on Cinch `dd48b4847` with no
+patches (2026-12-25). The speed figures are older, and say of what. Not checked: files from
+writers beyond those named, fuzzing, and memory for all of a file's buffers together.
 
 | Part | State | How it is checked |
 | --- | --- | --- |
@@ -25,12 +31,13 @@ projects, or the Cinch project. Where this reader and the format disagree, the b
 | Nested: optional and repeated groups, the LIST and MAP conventions and their backward-compatibility rules, a MAP of keys only | Written | conformance |
 | LZO, Brotli, BIT_PACKED levels, encrypted footers and columns | Refused with an error naming what stopped it | No reference here reads a file that needs one |
 | Writer: flat columns (booleans, integers of 8 to 64 bits, floats, date32, timestamps, strings, binaries), nullable or not, PLAIN values and RLE definition levels, one page per column chunk and one row group per batch; uncompressed, Snappy, gzip, LZ4 raw | Written | pyarrow reads every written file as it reads the original (below) |
-| Writer: nested types, decimals, half floats, dictionary and delta encodings, several pages a chunk, statistics; Zstandard | Next | Zstandard waits for a compressor in Cinch's standard library, which only decodes it |
+| Writer: nested types, decimals, half floats, dictionary and delta encodings, several pages a chunk, statistics; Zstandard | Next | Zstandard waits for a sound compressor: other decoders refuse frames from the one in Cinch's standard library (friction 49) |
 | Benchmarks against the `parquet` crate and pyarrow | Written | "Speed" |
 
 **Conformance: all 84 parquet-testing files that a reference reads give the same schema and the
-same values here** (`run.py conformance`; 102 files at parquet-testing `dd09f358`; Stage 3 at Cinch `078988572`
-with the patch series, cinch-arrow `55ed7d4`, chatg, 2026-12-24).
+same values here** (`run.py conformance`; 102 files at parquet-testing `dd09f358`; cinch-arrow `55ed7d4`),
+and all 212 files and codecs written read back the same in pyarrow. The counts, crafted files
+included, are in [conformance/result.json](conformance/result.json).
 `conformance/run.py` reads each file with `pqread` and with a reference, and compares their
 text; the per-file outcomes land in `scratch/conformance/summary.txt`. The reference is pyarrow
 23.0.1 (Debian's `python3-pyarrow`), which reads 78 of the files. For a file pyarrow refuses,
@@ -73,19 +80,30 @@ the file and the table in memory), and malformed input beyond the next section's
 A page's counts and widths are claims, checked before anything is made or moved by them. A file
 that fails a check is refused with an error naming the column, never read as other values.
 
-- **26 crafted files are refused, each for its own reason** (`conformance/malformed.py`): a
-  count, width or length changed in a well-formed file, which is read beside it. They claim run
+- **42 crafted files are refused, each for its own reason, and 17 read as the specification
+  says** (`conformance/malformed.py`; [docs/specification.md](docs/specification.md) has the rules).
+  In each of the 42 a count, width or length is changed in a well-formed file, which is read beside
+  it. They claim run
   sizes that overflow, up to 2^61 values, levels above their maximum, columns of unequal length,
   a schema nested 100,000 deep, and buffers of 200 MB and 2 GB from about 100 bytes. The reader's
   peak heap, by the runtime's own count, stays within 256 KiB and 128 bytes for each byte of the
-  file (Stage 3 at Cinch
-  `078988572` with the patch series, chatg, 2026-12-24). The false buffer sizes cost at most
-  141 KB, measured on `pqnames/plain-guards` at plain `dd48b4847`. This is a list of cases, not fuzzing.
-- **A buffer for a page's values is at most 2,147,483,647 bytes** with `read-parquet`;
-  `read-parquet-limit` takes the limit. It holds for each buffer, not for their sum. A value
-  counts for its own width, for at least 4 bytes, and for at least 8 in a byte array, so at the
-  default limit a chunk is refused past about 536 million 4-byte values or booleans, and past 268
-  million 8-byte values or strings.
+  file. This is a list of cases, not fuzzing.
+- **Files of many items are read and written on a 2 MiB stack**, a Rust thread's: 100,000 columns,
+  struct fields, row groups or key-value entries, among the 17. The writer takes the flat ones.
+- **Every buffer has a limit.** With `read-parquet` a column chunk's buffers may each have
+  2,147,483,647 bytes, or 64 times the bytes the chunk stores where that is more, so a chunk that
+  stores its values is read whatever its size. Refused is one past both, such as 300 million equal
+  8-byte values stored as one run. `read-parquet-limit` takes the limit instead, and then nothing in
+  the file raises it. A value counts for its own width, for at least 4 bytes, and for at least 8 in a
+  byte array. Whatever the limit, a chunk's byte arrays add up to at most 2,147,483,647 bytes and a
+  repeated column has at most that many levels, since the offsets made here are 32 bits.
+- **The limit is of one buffer, not of their sum.** Many small chunks, or chunks that share the same
+  bytes, may each take the default 2 GiB. The 64 times counts only while the sizes the footer gives
+  its chunks add up to no more than the bytes before the footer, so what it adds stays within 64
+  times the file for each kind of buffer. Eight files, not among the 42 and the 17, are read or
+  refused at these edges. Past them, once by hand: a file of 75 MB whose chunk stores 600 million
+  values is read, through a buffer of 2.4 GB, and 14 KB that claim the same as runs are refused in
+  20 KB of heap. To bound a whole read, bound the process.
 - **Groups nest at most 64 deep.**
 
 What pyarrow and the Rust crate do with the same files is in the conformance report and is not
@@ -94,7 +112,7 @@ judged.
 ## Proofs
 
 `run.py prove` has Stage 3 check nine claims, and refuse at least one false version of each
-([proofs/result.json](proofs/result.json): Cinch `078988572` with the patch series, chatg, 2026-12-24). The
+([proofs/result.json](proofs/result.json)), on Cinch without patches. The
 exact wording, with what is left out, is in `port.json` under `proofs`; what they rest on is under
 `environment`.
 
@@ -167,10 +185,10 @@ Every difference is significant at p < 0.001 (Wilcoxon's signed-rank test on the
 
 Where the time goes, by callgrind on `profile.cinch` (one read of the uncompressed file):
 12.7G instructions before the hot loops were rewritten, 3.5G after. Most of what is left is
-reference counting around per-value calls (friction a9) and bit-unpacking of dictionary
+reference counting around per-value calls (friction 41 and 43) and bit-unpacking of dictionary
 indices wider than 8 bits, one value at a time. pages:none is copying alone, and this reader
 copies each page twice (out of the file, then as its "decompressed" form) where the crate
-shares the buffer. The codecs are the standard library's (friction a10): on the gzip file,
+shares the buffer. The codecs are the standard library's (friction 42): on the gzip file,
 decompression is nearly all of this reader's time. Reconnaissance on one machine and one
 table shape: what it tells is where the time goes, not how other files will fare.
 
@@ -187,6 +205,7 @@ table shape: what it tells is where the time goes, not how other files will fare
   ```
   run.py fetch              # parquet-testing at its pin, competitors/' and routes/crates' crates, once
   run.py lock               # the lockfiles fetch resolved, brought back to commit
+  run.py stage3             # the test suite: malformed pages and footers
   run.py conformance        # every parquet-testing file, read here and by pyarrow; the report into scratch/conformance/
   run.py prove              # the claims port.json states, and their false versions refused; into proofs/result.json
   run.py compare            # this reader, the parquet crate and pyarrow, timed (a timing step)
@@ -195,13 +214,13 @@ table shape: what it tells is where the time goes, not how other files will fare
   run.py --target girdwood conformance      # any step on chatg rather than cincha
   ```
 
-- **The compiler of record is Stage 3** at upstream with cinch-patch-series' patches, driven by
+- **The compiler of record is Stage 3** at upstream, driven by
   cinch-bindings' `cinch-project`, the `$CINCH_STAGE3` and `$CINCH_PROJECT` the runner gives. The
   figures that count are its.
-- **It needs cinch-patch-series' 0013 to build.** The bounds guards compare in `I64`
-  (`i <= wrapping-sub-i64 len 4`), which plain Cinch does not take as evidence for a load. The
-  branch `pqnames/plain-guards` builds without patches, at 2.1 times the instructions for the
-  uncompressed bench file.
+- **It builds without patches.** The bounds of a page are tested once and carried in the types of
+  what reads it. That costs speed: reading the uncompressed bench file takes 4,614 million
+  instructions, against 1,926 million for an older form, which compares in `I64` and needs
+  cinch-patch-series' 0013, built with that series.
 - **cinch-arrow is used, never edited or copied.** Its Cinch modules are shipped by path
   from `../cinch-arrow` as they stand. A change this reader needs there goes to the session
   working in cinch-arrow, as a note.
@@ -213,45 +232,31 @@ table shape: what it tells is where the time goes, not how other files will fare
 - **Friction goes to `friction.md` in cinch-patch-series**, through the hub session that keeps it.
 - **Licence.** Apache-2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). parquet-testing is
   Apache-2.0 (its `LICENSE.txt` at the pin), read on the VM and never copied here.
-- **Where it lives.** `origin` is `https://github.com/pehr-net/cinch-parquet`, a
-  private copy on our own Forgejo that is the backup. There is no public copy.
 
 ## Friction met
 
-What made Cinch harder than its materials promised, sent with the smallest program that shows
-it to Cinch's friction log, `friction.md` in cinch-patch-series (through the hub session that
-keeps it; not written there from here). Each was checked again on the patched Stage 3 of
-2026-12-23:
+What made Cinch harder than its materials promised, by number in Cinch's friction log,
+`friction.md` in cinch-patch-series (through the hub session that keeps it; not written there
+from here). Each entry there has the smallest program that shows it and what the pinned compiler
+does with it today.
 
-- a7. A name whose segment after a hyphen starts with a digit (`gather-32`) is read as
-  `gather - 32`; the messages are "the parser cannot model this declaration" and, at the use,
-  "unknown name gather". The log's item 37.
-- a8. `wrapping-shr-i64 x 3` takes a literal shift, but a computed shift must be converted
-  with `wrapping-i64-to-u32`; the error is "type mismatch: expected U32, found I64" at the
-  call, naming no conversion.
-- a9. Each call that takes a `Bytes` argument costs a reference-count increment and decrement,
-  even where the callee is inlined, so a per-value helper (a word load, a store) costs a pair
-  per value: 12.7M `rc.dup.obj` calls in one read before the hot loops were rewritten to load
-  and store words directly. This is cinch-flatbuffers' finding about builders, met again in a
-  reader (its README, "Speed").
-- a10. `Text.Gzip` decodes at about 1 MB/s: 37 s for the 40 MB of pages in the bench's gzip
-  file, against 0.10 s in the `parquet` crate (flate2 over zlib-rs), 374 times as long.
-  Snappy takes 8.4 times the crate's time, Zstandard 6.5, LZ4 11.6 (the table above). `Text.Zstd` has no
-  compressor, so the writer cannot write Zstandard.
-
-Rules learnt by compiling, which the compiler now states plainly where it refuses:
-
-- a1. Constructor names are global across imports: two modules that both export `TInt` cannot
-  both be imported whole. The message names both modules and both ways out (`as`, `hiding`).
-- a2. `data` and `of` are reserved and cannot name a variable; the message says so.
-- a4. `data/nat`'s `to-i64` needs evidence that the `Nat` fits in an `I64`; the message gives three ways
-  to supply it.
-- a6. A loop is recursion with a `Nat` fuel argument, so every loop over bytes or pages
-  carries a fuel count that the reader's own bounds already guarantee.
-
-Two refusals met in the reader did not reproduce in a small program and are not reported:
-a multi-line `let x = if ... then ... else (case ...)` (a3), and recursion through a schema
-tree's children (a5). Both were rewritten (a helper function; a `Nat` depth through the cycle).
+- **37.** A name whose segment after a hyphen starts with a digit (`gather-32`) is read as
+  `gather - 32`, and the messages do not say so.
+- **40.** A computed shift must be converted with `wrapping-i64-to-u32`; the error names no
+  conversion.
+- **41 and 43.** Reference counting around per-value calls: a checked load nested in a tail call's
+  argument, and a store helper given a `Bytes`. There were 12.7M `rc.dup.obj` calls in one read before the
+  hot loops were rewritten to load and store words directly.
+- **42.** The standard library's decompressors, against the `parquet` crate's: gzip takes 374 times as long
+  (37 s for the 40 MB of pages in the bench's file), LZ4 11.6, Snappy 8.4, Zstandard 6.5 (the table above).
+- **49.** The standard library's Zstandard compressor writes frames other decoders refuse, so
+  the writer does not offer Zstandard.
+- **86.** Upstream's codemod for its renames works only inside upstream's own tree.
+- **88.** Two imported modules that export one short name are refused at the import line.
+- **99.** An import by selection also lends the module's last segment as a qualifier, so
+  `parquet/bytes` clashes with `data/bytes` under the alias `bytes`.
+- **119.** The seed compiler refuses a range proof in cinch-arrow's `buf-slice` that Stage 3 accepts,
+  so this port builds on Stage 3 only.
 
 ## Layout
 
@@ -265,9 +270,10 @@ tree's children (a5). Both were rewritten (a helper function; a `Nat` depth thro
 | `proofs/` | `metadata-check`, `pages-check` and `values-check`, the programs whose Stage 3 builds discharge the claims; `false/`, wrong versions that must be refused; `result.json`, the last `prove` run |
 | `conformance/malformed.py`, `tests/malformed.cinch` | The crafted files, and crafted pages given to the decoders directly |
 | `profile.cinch` | Reads a file `K` times and nothing else, for a profiler (the `profile` step) |
-| `compare.cinch`, `bench/` | The bench: `pages` (decompression alone), `routes` (the crate and pyarrow as the routes call them), `make.py` (the files), `compare.py` (medians and the record), `record.py` (private-runner's portbench copy) |
+| `compare.cinch`, `bench/` | The bench: `pages` (decompression alone), `routes` (the crate and pyarrow as the routes call them), `make.py` (the files), `compare.py` (medians and the record), `record.py` (a copy of the maintainers' tooling) |
 | `competitors/` | The plain Rust around the `parquet` crate that the routes' bridge builds in, and `pq2ipc`, the crate as conformance's second judge; built on the VM only |
 | `routes/crates/` | The routes' crates manifest and lockfile: configuration only |
 | `port.json`, `steps/` | What ships to the machine set aside for Cinch, and the steps run there |
 | `upstream.json` | The third-party pins (parquet-format, parquet-testing), each with its licence and the modules it informs; bench records carry them |
+| `docs/specification.md` | The format's rules: followed, read loosely, left out, and what was chosen where it is silent |
 | `scratch/` | A run's leavings, ignored by git |

@@ -3,7 +3,9 @@
 -- form `conformance/run.py` prints pyarrow's reading of the same file, so the
 -- two compare as text.
 --
---   pqread PATH
+--   pqread PATH [least|most BYTES]
+--
+-- `least` lowers the least limit on a buffer, `most` gives the limit itself (parquet/read).
 --
 -- Output: one line `field NAME: TYPE` per top-level field, with TYPE as
 -- pyarrow writes it; `rows N`; then per column `column NAME` and a line per
@@ -21,11 +23,12 @@ import arrow/buf (Buf, buf-bytes, nat-of)
 import data/bytes as bytes
 import data/bytes-builder (BytesBuilder)
 import data/bytes-builder as bytes-builder
-import data/list (foldr, map)
+import data/list (foldl, map)
 import data/string as string
 import effect/process as process
 import parquet/load (slurp)
-import parquet/read (read-parquet)
+import parquet/read (default-limit, read-parquet-least, read-parquet-limit)
+import text/strconv (atoi)
 
 say: String -> [IO] Unit
 say s = ioWrite (string/to-bytes (string/concat s "\n"))
@@ -40,7 +43,7 @@ unit-text u = case u of
   Nano -> "ns"
 
 cat: List String -> String
-cat xs = foldr string/concat "" xs
+cat xs = string/concat-all xs
 
 type-text: Nat -> ArrowType -> String
 type-text d t =
@@ -74,11 +77,7 @@ field-text: Nat -> Field -> String
 field-text d f = cat [f.name, ": ", type-text d f.atype, if f.nullable then "" else " not null"]
 
 fields-text: Nat -> List Field -> String
-fields-text d fs = case fs of
-  Nil -> ""
-  Cons f rest -> case rest of
-    Nil -> field-text d f
-    Cons _ _ -> cat [field-text d f, ", ", fields-text d rest]
+fields-text d fs = string/join (map (\f -> field-text d f) fs) ", "
 
 -- Values ---------------------------------------------------------------------
 
@@ -192,24 +191,35 @@ columns bb t fs col = case fs of
 dump: Table -> Bytes
 dump t =
   let head = cat (map (\f -> cat ["field ", field-text 64 f, "\n"]) t.schema) in
-  let total = foldr (\b acc -> wrapping-add-i64 b.rows acc) 0 t.batches in
+  let total = foldl (\acc b -> wrapping-add-i64 b.rows acc) 0 t.batches in
   bytes-builder/finish (columns (push-str (bytes-builder/with-capacity 4096) (cat [head, "rows ", string/from-i64 total, "\n"])) t t.schema 0)
 
 main: [IO] Int
 main = do
   words <- process/args
   case words of
-    Ok (Cons path Nil) -> do
-      got <- slurp path
-      case got of
-        None -> do
-          _ <- say "error the file could not be read"
-          2
-        Some file -> case read-parquet file of
-          Err e -> do
-            _ <- say (string/concat "error " e)
-            2
-          Ok t -> do
-            _ <- ioWrite (dump t)
-            0
+    Ok (Cons path Nil) -> show path (read-parquet-least default-limit)
+    Ok (Cons path (Cons "least" (Cons n Nil))) -> under path read-parquet-least n
+    Ok (Cons path (Cons "most" (Cons n Nil))) -> under path read-parquet-limit n
     _ -> 64
+
+-- | The file read by `reader` with the limit `n` states.
+under: String -> (I64 -> Bytes -> Result String Table) -> String -> [IO] Int
+under path reader n = case atoi n of
+  Err _ -> 64
+  Ok lim -> show path (reader lim)
+
+show: String -> (Bytes -> Result String Table) -> [IO] Int
+show path reader = do
+  got <- slurp path
+  case got of
+    None -> do
+      _ <- say "error the file could not be read"
+      2
+    Some file -> case reader file of
+      Err e -> do
+        _ <- say (string/concat "error " e)
+        2
+      Ok t -> do
+        _ <- ioWrite (dump t)
+        0
