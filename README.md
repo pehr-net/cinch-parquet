@@ -16,7 +16,7 @@ projects, or the Cinch project. Where this reader and the format disagree, the b
 
 ## What works
 
-The conformance and proof results below are of one commit, `c49243c`, on Cinch `dd48b4847` with no
+The conformance and proof results below are of one commit, `6f05e7c`, on Cinch `dd48b4847` with no
 patches (2026-12-25). The speed figures are older, and say of what. Not checked: files from
 writers beyond those named, fuzzing, and memory for all of a file's buffers together.
 
@@ -37,7 +37,7 @@ writers beyond those named, fuzzing, and memory for all of a file's buffers toge
 | Benchmarks against the `parquet` crate and pyarrow | Written | "Speed" |
 
 **Conformance: all 84 parquet-testing files that a reference reads give the same schema and the
-same values here** (`run.py conformance`; 102 files at parquet-testing `dd09f358`; cinch-arrow `3ed785c`),
+same values here** (`run.py conformance`; 102 files at parquet-testing `dd09f358`; cinch-arrow `bd092bc`),
 and all 212 files and codecs written read back the same in pyarrow. The counts, crafted files
 included, are in [conformance/result.json](conformance/result.json).
 `conformance/run.py` reads each file with `pqread` and with a reference, and compares their
