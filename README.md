@@ -106,7 +106,7 @@ that fails a check is refused with an error naming the column, never read as oth
   byte array. Whatever the limit, a chunk's byte arrays add up to at most 2,147,483,647 bytes and a
   repeated column has at most that many levels, since the offsets made here are 32 bits.
 - **Gzip pages are not held to the limit while they unpack.** The gzip decoder used here takes no
-  limit, and a page's size is compared only afterwards. A page that states a few bytes can first
+  limit, whatever the caller gives, and a page's size is compared only afterwards. A page that states a few bytes can first
   unpack to about 1,032 times what it stores, and is then refused. Do not read files with gzip pages
   from people you do not trust until this is repaired.
 - **The limit is of one buffer, not of their sum.** Many small chunks, or chunks that share the same
@@ -116,6 +116,9 @@ that fails a check is refused with an error naming the column, never read as oth
   refused at these edges. Past them, once by hand: a file of 75 MB whose chunk stores 600 million
   values is read, through a buffer of 2.4 GB, and 14 KB that claim the same as runs are refused in
   20 KB of heap. To bound a whole read, bound the process.
+- **The same stored bytes may be unpacked many times.** Any number of column chunks may name the same
+  bytes of a file, and each is unpacked again, so a short file can ask for a great deal of work. No
+  limit here counts that. To bound the time of a read, bound the process.
 - **Groups nest at most 64 deep.**
 
 What pyarrow and the Rust crate do with the same files is in the conformance report and is not
