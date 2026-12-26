@@ -98,13 +98,17 @@ that fails a check is refused with an error naming the column, never read as oth
   and decimals past 38 digits. pyarrow and the Rust crate both judge them, and 18 are written back.
   ENUM is judged by the specification: here it reads as a string, as the specification advises a
   reader that has no enum type, where pyarrow and the crate give binary.
-- **Every buffer has a limit.** With `read-parquet` a column chunk's buffers may each have
+- **Every buffer has a limit, but for gzip pages (the next point).** With `read-parquet` a column chunk's buffers may each have
   2,147,483,647 bytes, or 64 times the bytes the chunk stores where that is more, so a chunk that
   stores its values is read whatever its size. Refused is one past both, such as 300 million equal
   8-byte values stored as one run. `read-parquet-limit` takes the limit instead, and then nothing in
   the file raises it. A value counts for its own width, for at least 4 bytes, and for at least 8 in a
   byte array. Whatever the limit, a chunk's byte arrays add up to at most 2,147,483,647 bytes and a
   repeated column has at most that many levels, since the offsets made here are 32 bits.
+- **Gzip pages are not held to the limit while they unpack.** The gzip decoder used here takes no
+  limit, and a page's size is compared only afterwards. A page that states a few bytes can first
+  unpack to about 1,032 times what it stores, and is then refused. Do not read files with gzip pages
+  from people you do not trust until this is repaired.
 - **The limit is of one buffer, not of their sum.** Many small chunks, or chunks that share the same
   bytes, may each take the default 2 GiB. The 64 times counts only while the sizes the footer gives
   its chunks add up to no more than the bytes before the footer, so what it adds stays within 64
