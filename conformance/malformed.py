@@ -40,7 +40,7 @@ SOME = 25_000_000    # and one of 200 MB, which a machine would grant without a 
 M64 = (1 << 64) - 1
 STACK = '2M'   # a Rust thread's, on which a call from Rust runs the reader
 INT32, INT64, DOUBLE, BYTES_, FIXED = 1, 2, 5, 6, 7
-LIST, ENUM, DECIMAL, DATE, TIME, TIMESTAMP, INTEGER, UNKNOWN = 3, 4, 5, 6, 7, 8, 10, 11   # LogicalType's fields
+STRING, LIST, ENUM, DECIMAL, DATE, TIME, TIMESTAMP, INTEGER, UNKNOWN = 1, 3, 4, 5, 6, 7, 8, 10, 11   # LogicalType's fields
 MILLIS, MICROS, NANOS = 1, 2, 3   # TimeUnit's
 SNAPPY = 1
 PLAIN, DELTA, DELTA_LENGTH, DICTIONARY, SPLIT = 0, 5, 6, 8, 9
@@ -307,6 +307,12 @@ def lengths(stated):
     return parquet([column('x', BYTES_, page(body, 3, DELTA_LENGTH), 3)], 3)
 
 
+def texts(*held):
+    """The byte arrays `held`, by PLAIN, in a column annotated as text both ways."""
+    return parquet([column('x', BYTES_, page(b''.join(le([len(v)], 4) + v for v in held), len(held), PLAIN), len(held),
+                           logical={STRING: {}}, converted=0)], len(held))
+
+
 def doubles(n):
     return parquet([column('x', DOUBLE, page(le([0], 8) if n == 1 else b'', n, PLAIN), n)], n)
 
@@ -435,6 +441,11 @@ CASES = [
      digits(INT32, 4, 4, le([5], 4)), digits(INT32, 4, 5, le([5], 4))),
     ('decimal-value', 'a 17-byte value past 2^127', "decimal value past its Arrow type's width",
      digits(FIXED, 38, 0, b'\xff' * 16 + b'\xfb', 17), digits(FIXED, 38, 0, b'\1' + bytes(16), 17)),
+    ('text-byte', 'a byte that starts no character', 'text is not valid UTF-8', texts(b'gr\xc3\xbcn'), texts(b'gr\xffn')),
+    ('text-surrogate', 'half of a surrogate pair', 'text is not valid UTF-8', texts(b'\xed\x9f\xbf'), texts(b'\xed\xa0\x80')),
+    ('text-split', 'a character cut between two values', 'text is not valid UTF-8',
+     texts(b'gr\xc3\xbc', b'n'), texts(b'gr\xc3', b'\xbcn')),
+    ('text-last', 'a last value cut inside its character', 'text is not valid UTF-8', texts(b'n', b'gr\xc3\xbc'), texts(b'n', b'gr\xc3')),
     ('null-column-value', 'eight values in a column annotated UNKNOWN', 'a value in a column annotated as always null',
      flags(varint(8 << 1) + b'\0', 0, logical={UNKNOWN: {}}), flags(varint(8 << 1) + b'\1', 8, logical={UNKNOWN: {}})),
     ('other-file', 'a column chunk whose file_path names another file', 'column chunk stored in another file',
@@ -476,19 +487,19 @@ WIDE = [
     ('wide-metadata', '100,000 key-value entries', many(entries=100_000)),
 ]
 WRITTEN = {'wide-columns', 'wide-row', 'wide-groups'}   # and written back: the writer takes flat tables
-# A type at its ends, for those no parquet-testing file holds: by its logical type, and by the converted
+# A type at its ends, for those no parquet-testing file holds, or none at its ends (uint64): by its logical type, and by the converted
 # type older writers give. (name, what it is, file)
 DAY = 86_400
 ENDS = {w: [0, 1, (1 << w - 1) - 1, -(1 << w - 1), -1] for w in (32, 64)}
-UNSIGNED = {w: [0, 1, (1 << w - 1) - 1, 1 << w - 1, (1 << w) - 1] for w in (8, 16, 32)}
+UNSIGNED = {w: [0, 1, (1 << w - 1) - 1, 1 << w - 1, (1 << w) - 1] for w in (8, 16, 32, 64)}
 UNITS = (('milliseconds', MILLIS, 10**3), ('microseconds', MICROS, 10**6), ('nanoseconds', NANOS, 10**9))
 NAMES = [b'', b'RED', 'gr\u00fcn'.encode()]
 NINES = [0, 1, -1, 10**76 - 1, 1 - 10**76]
 TYPES = [
     ('type-enum', 'ENUM', typed(BYTES_, NAMES, logical={ENUM: {}})),
     ('type-enum-converted', 'ENUM, the converted type', typed(BYTES_, NAMES, converted=4)),
-    *((f'type-uint{w}', f'an unsigned integer of {w} bits', typed(INT32, held, logical={INTEGER: {1: I8(w), 2: False}})) for w, held in UNSIGNED.items()),
-    *((f'type-uint{w}-converted', f'UINT_{w}, the converted type', typed(INT32, held, converted=c)) for (w, held), c in zip(UNSIGNED.items(), (11, 12, 13), strict=True)),
+    *((f'type-uint{w}', f'an unsigned integer of {w} bits', typed(INT64 if w == 64 else INT32, held, logical={INTEGER: {1: I8(w), 2: False}})) for w, held in UNSIGNED.items()),
+    *((f'type-uint{w}-converted', f'UINT_{w}, the converted type', typed(INT64 if w == 64 else INT32, held, converted=c)) for (w, held), c in zip(UNSIGNED.items(), (11, 12, 13, 14), strict=True)),
     ('type-date', 'DATE', typed(INT32, ENDS[32], logical={DATE: {}})),
     ('type-date-converted', 'DATE, the converted type', typed(INT32, ENDS[32], converted=6)),
     *((f'type-time-{name}', f'TIME in {name}', typed(INT32 if unit == MILLIS else INT64, [0, 1, DAY * second - 1],
@@ -528,6 +539,9 @@ LIMITS = [
     ('limit-shared-bytes', 'two chunks of the same bytes', ('least', '64'), constant(OWN, shared=True)[0], PAST),
     ('limit-shared-default', 'the same under the default limit, which is of each chunk', (), constant(OWN, shared=True)[0],
      sevens(OWN, 'xy')),
+    ('chosen-of-many', 'the last of 10,000 columns, and an earlier one, by name', ('columns', 'c9999', 'c7'), wide(10_000, filled=True),
+     'field c7: int32 not null field c9999: int32 not null rows 1 column c7 7 column c9999 7'),
+    ('chosen-past-many', 'a name that 10,000 columns do not have', ('columns', 'c10000'), wide(10_000, filled=True), 'no column named c10000'),
 ]
 # What a file reads as where pyarrow 23 refuses it, by the specification's text. The crate reads the two
 # lists as lists of lists, without the group between. -5 in 17 bytes, one more than pyarrow takes, is
@@ -717,7 +731,7 @@ def main():
         held = [limited(case) for case in LIMITS]
         rows += [line for lines, _ in held for line in lines]
         wrong = sum(failed for _, failed in held)
-        rows.append(f'{len(LIMITS) - wrong} of {len(LIMITS)} files read or refused by the limit on a buffer')
+        rows.append(f'{len(LIMITS) - wrong} of {len(LIMITS)} files read or refused by the limit on a buffer, or by the columns chosen')
         RUNNER.leave(report, 'crafted-limits', len(LIMITS) - wrong, len(LIMITS))
         bad += wrong
     text = '\n'.join(rows) + '\n'

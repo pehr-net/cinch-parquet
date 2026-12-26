@@ -1,4 +1,3 @@
-# Copied unchanged from portbench/record.py at 502dc52; copy it again rather than edit it here.
 """The results record a Cinch port's bench run writes on the VM (portbench/README.md).
 
 Standard library only, since it runs in the VM's build sandbox beside the port's compare.py.
@@ -37,20 +36,70 @@ def crate_version(lockfile, name):
 
 
 # Cargo's release profile where a manifest leaves a key out (the Cargo Book, "Profiles").
-CARGO_RELEASE = {"opt_level": 3, "lto": "thin-local", "codegen_units": 16}
+CARGO_RELEASE = {"opt_level": 3, "lto": False, "codegen_units": 16, "panic": "unwind"}
 
 
 def cargo_profile(manifest, profile="release"):
-    """How cargo builds the crate at `manifest` in `profile`: {"opt_level", "lto",
-    "codegen_units"}, cargo's defaults where the manifest is silent. `lto` is cargo's name for
-    it: "thin-local" (cargo's default, `lto = false`: within the crate only), "off", "thin" or
-    "fat" (`lto = true`). Build flags from the environment (RUSTFLAGS) are not seen here."""
+    """How cargo builds the crate at `manifest` in `profile`, called where the build ran, with its environment:
+    {"opt_level", "lto", "codegen_units", "panic", "target_cpu"}. Each is what cargo takes: a CARGO_PROFILE_ variable
+    before the manifest, and cargo's documented default where neither says. `lto` is cargo's name for it: "thin-local"
+    (cargo's default, `lto = false`: within the crate only), "off", "thin" or "fat" (`lto = true`). `target_cpu` is the
+    one the flags cargo hands rustc name (`cargo_flags`), or the one rustc says it takes without; left out where there is
+    no rustc to ask."""
     with open(manifest, "rb") as f:
         table = tomllib.load(f).get("profile", {}).get(profile, {})
-    lto = table.get("lto", False)
-    lto = {False: "thin-local", True: "fat", "off": "off", "thin": "thin", "fat": "fat"}.get(lto, str(lto))
-    return {"opt_level": table.get("opt-level", CARGO_RELEASE["opt_level"]), "lto": lto,
-            "codegen_units": table.get("codegen-units", CARGO_RELEASE["codegen_units"])}
+    said = {k: os.environ.get(f"CARGO_PROFILE_{profile}_{k}".upper()) or table.get(k.replace("_", "-"), default)
+            for k, default in CARGO_RELEASE.items()}
+    lto = str(said["lto"]).lower()
+    cpu = re.findall(r"target-cpu=(\S+)", " ".join(cargo_flags(manifest)))
+    cpu = cpu[-1] if cpu else rustc_cpu()
+    number = {k: int(said[k]) if str(said[k]).isdigit() else said[k] for k in ("opt_level", "codegen_units")}
+    return {**number, "lto": {"false": "thin-local", "true": "fat"}.get(lto, lto), "panic": said["panic"],
+            **asked(cpu)}
+
+
+def asked(cpu):
+    """A CPU target a compiler named when asked with the build's flags; nothing where none answered. The build's own
+    report of it is marked "built" (`built`)."""
+    return {"target_cpu": cpu, "target_cpu_from": "asked"} if cpu else {}
+
+
+def rustc_cpu():
+    """The CPU rustc compiles for when no flag names one, in its own words, or None."""
+    try:
+        said = subprocess.run([os.environ.get("RUSTC") or "rustc", "--print", "target-cpus"], capture_output=True, text=True)
+    except OSError:
+        return None
+    return next((x.split()[0] for x in said.stdout.splitlines() if "default target CPU" in x), None)
+
+
+def clang_cpu(flags=()):
+    """The CPU the clang that cinch-project calls compiles for with `flags`, in its own words, or None: `-###` prints
+    the compile it would run, which names the CPU whether a flag chose it or not."""
+    try:
+        said = subprocess.run([os.environ.get("CINCH_CLANG") or "clang", *flags, "-###", "-c", "-x", "c", "/dev/null"],
+                              capture_output=True, text=True)
+    except OSError:
+        return None
+    named = re.search(r'"-target-cpu" "([^"]+)"', said.stderr)
+    return named[1] if named else None
+
+
+def cargo_flags(manifest):
+    """The flags cargo gives rustc for the crate at `manifest`: the environment's, which replace any file's, else every
+    `rustflags` of the `.cargo/config.toml` files from the crate's directory up, and of cargo's home."""
+    for name, sep in (("CARGO_ENCODED_RUSTFLAGS", "\x1f"), ("RUSTFLAGS", None)):
+        if os.environ.get(name):
+            return os.environ[name].split(sep)
+    places = [p / ".cargo" for p in Path(manifest).resolve().parents] + [Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")]
+    out = []
+    for path in dict.fromkeys(p / n for p in reversed(places) for n in ("config", "config.toml")):
+        if path.is_file():
+            table = tomllib.loads(path.read_text())
+            for t in [table.get("build", {}), *table.get("target", {}).values()]:
+                said = t.get("rustflags", []) if isinstance(t, dict) else []
+                out += said.split() if isinstance(said, str) else said
+    return out
 
 
 def dist_version(name):
@@ -70,13 +119,33 @@ def git(tree, *args):
 def upstreams(path):
     """The port's upstream pins from its upstream.json (the kit's README, "upstream.json"):
     {name: {"repo", "tag", "commit", "roles"}}, so a record says which upstream it was measured
-    against. {} when the port has no upstream.json."""
+    against; one pinned as an archive has null for repo and commit, and its url and sha256. {} when
+    the port has no upstream.json."""
     try:
         doc = json.loads(Path(path).read_text())
     except FileNotFoundError:
         return {}
-    return {name: {k: u.get(k) for k in ("repo", "tag", "commit", "roles")}
+    return {name: {k: u.get(k) for k in ("repo", "tag", "commit", "roles")} | {k: u[k] for k in ("url", "sha256") if k in u}
             for name, u in doc["upstreams"].items()}
+
+
+def upstream_base(tree, patches):
+    """The upstream commit under `patches` in the compiler's tree: below the commits that carry them,
+    one each and in order, where the tree committed them; its HEAD where it has none, or holds them
+    as uncommitted changes; None where the tree does not bear out the patches it is said to have."""
+    log = (git(tree, "log", "--first-parent", f"-{len(patches) + 1}", "--format=%H%x09%s") or "").splitlines()
+    commits = [line.partition("\t")[::2] for line in log]
+    if not commits:
+        return None
+    def carries(subject, p):
+        return bool(p.get("subject")) and subject.startswith(p["subject"])
+
+    top = commits[:len(patches)][::-1]
+    if len(commits) == len(patches) + 1 and all(carries(s, p) for p, (_, s) in zip(patches, top)):
+        return commits[-1][0]
+    if any(carries(s, p) for p in patches for _, s in commits):
+        return None  # some patches are commits here and some are not
+    return commits[0][0] if git(tree, "diff", "HEAD", "--name-only") else None
 
 
 def compiler(tree, patches_dir=None, name="Cinch Stage 3"):
@@ -94,11 +163,12 @@ def compiler(tree, patches_dir=None, name="Cinch Stage 3"):
             if subject := patch_subject(data):
                 entry["subject"] = subject
             patches.append(entry)
-    diff = git(tree, "diff", "HEAD")
+    base = upstream_base(tree, patches)
+    diff = git(tree, "diff", base or "HEAD")
     return {
         "name": name,
-        "upstream_rev": git(tree, "rev-parse", "HEAD"),
-        "upstream_date": git(tree, "log", "-1", "--format=%cs"),
+        "upstream_rev": base,
+        "upstream_date": git(tree, "log", "-1", "--format=%cs", base) if base else None,
         "patches": patches,
         "tree_diff_sha256": hashlib.sha256(diff.encode()).hexdigest() if diff else None,
     }
@@ -176,6 +246,32 @@ def place(host=None):
     }
 
 
+def built(program):
+    """How cinch-project built `program`, from the note it leaves beside it, PROGRAM.build.json: {"opt", "lto",
+    "target_cpu", "scalar_imports"}, each only where the note says it, and `scalar_imports` (whether the program got the
+    standard library's arithmetic at each call site) None where there is no note, or the note is another build's."""
+    try:
+        note = json.loads(Path(f"{program}.build.json").read_text())
+        mine = note["sha256"] == hashlib.sha256(Path(program).read_bytes()).hexdigest()
+    except (OSError, ValueError, KeyError, TypeError):
+        mine = False
+    if not mine:
+        return {"scalar_imports": None}
+    out = {k: note[k] for k in ("opt", "lto", "target_cpu") if note.get(k) is not None}
+    if "target_cpu" in out:
+        out["target_cpu_from"] = "built"
+    return {**out, "scalar_imports": note.get("scalar_imports")}
+
+
+def driver(path=None):
+    """Which build of the driver made the programs: {"driver_key": the key of its sources, from the path the runner
+    gives (`path`, or $CINCH_PROJECT), "driver_sha256": the program's own hash}; None for what isn't there."""
+    path = path or os.environ.get("CINCH_PROJECT")
+    key = re.search(r"\.driver/([^/]+)/", path or "")
+    there = path and Path(path).is_file()
+    return {"driver_key": key and key[1], "driver_sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest() if there else None}
+
+
 def context(port, machine, executable, compiler_info, build, implementations, warmup_rounds, clock, notes="",
             port_commit=None, sources=None, upstreams=None, host=None, subject=None, cases=None):
     """The record's `context`: Google Benchmark's keys first, then ours (portbench/README.md).
@@ -183,13 +279,15 @@ def context(port, machine, executable, compiler_info, build, implementations, wa
     appended when the shipped tree held uncommitted changes. `sources` maps each other
     repository the build read (the bindings, the patch series) to its commit, read the same way.
     `upstreams` is the port's pins, as `upstreams(path)` reads them from its upstream.json.
+    `build` gains the driver's key and hash, and what the driver's note beside `executable`, a path the program is still at, says (`built`), and
+    the CPU clang says it compiles for (`clang_cpu`); a bench that gives cinch-project a `--clang-flag` lists it in `build["clang_flags"]`.
     `subject` says what the bench measures, in words a reader without the port's README follows
     ("verify and read an Arrow file footer"), and `cases` maps each case's name to a line saying
     what it times ("sum of 1 M int64 values"); a report's titles and rows are made from them.
 
     `implementations` maps each implementation's name to {"role": cinch|rust|python, "package",
     "version", and optionally "variant" (a second way to the same library, left out of the
-    tally), "via" (how the bench reaches it) and "build" ({"opt_level", "lto", "codegen_units"},
+    tally), "via" (how the bench reaches it) and "build" ({"opt_level", "lto", "codegen_units", "panic", "target_cpu"},
     each optional: how it was compiled, so a reader can check LTO parity)}. `host` goes to
     place(), default the runner's PORT_HOST. `timing` is whether the runner ran the step as
     timing, from PORT_TIMING (README.md, "Integrity"). The context also holds /proc/stat at its making, from which write() takes the
@@ -215,13 +313,14 @@ def context(port, machine, executable, compiler_info, build, implementations, wa
         "kernel": platform.release(),
         "python": platform.python_version(),
         "compiler": compiler_info,
-        "build": build,
+        "build": {**asked(clang_cpu(build.get("clang_flags", []))), **build, **driver(), **built(executable)},
         "implementations": implementations,
         "warmup_rounds": warmup_rounds,
         "clock": clock,
         "notes": notes,
         "subject": subject,
         "cases": cases or {},
+        "checks": checks(),
         "place": place(host if host is not None else os.environ.get("PORT_HOST")),
         "stat_start": stat(),
         "own_start": _own(),
@@ -231,6 +330,31 @@ def context(port, machine, executable, compiler_info, build, implementations, wa
 # A sample's fields, by name. A tuple sample gives the first five in this order, optionally
 # followed by cpu_time, process_cpu_time and cpus; a dict sample names any of them.
 SAMPLE = ("case", "implementation", "round", "ns", "answer", "cpu_time", "process_cpu_time", "cpus", "launch")
+
+
+def checks(path=None):
+    """What each implementation checks of the input it is given, from the port's bench/checks.json, beside this file
+    (README.md, "What each side checks"): {CASE: {implementation: {"checks": [what it checks], "read": where in its
+    source that was read, and at which version}}}. CASE is a case's name, a prefix of names ending in `/`, or `*`.
+    {} when the port has none."""
+    path = Path(path) if path else Path(__file__).with_name("checks.json")
+    return stated(json.loads(path.read_text())) if path.is_file() else {}
+
+
+def stated(table):
+    """`table`, a checks.json as read, or a ValueError saying what is wrong with it."""
+    for case, impls in table.items():
+        for impl, said in impls.items():
+            if (not isinstance(said, dict) or set(said) != {"checks", "read"} or not isinstance(said["checks"], list)
+                    or not all(isinstance(c, str) and c for c in said["checks"]) or not isinstance(said["read"], str) or not said["read"]):
+                raise ValueError(f'checks.json, {case}/{impl}: {{"checks": [what it checks], "read": where in its source, and at which version}}')
+    return table
+
+
+def checks_of(table, case):
+    """{implementation: its row} of `case` in a checks table: its own name's, else its longest prefix's, else `*`'s."""
+    keys = [k for k in table if k == case or (k.endswith("/") and case.startswith(k)) or k == "*"]
+    return table[max(keys, key=lambda k: (k != "*", len(k)))] if keys else {}
 
 
 def _sample(s):
@@ -247,7 +371,7 @@ def benchmarks(samples, rounds, inputs=None):
     them (launch x rounds + round). Every implementation of a case must give the same answer.
     `inputs` maps a case to {implementation: "verified" or "trusted"} where the case reads
     input: whether that implementation checks the input before trusting it (verified) or reads
-    it as known good (trusted)."""
+    it as known good (trusted). What it checks is in checks.json, which a report goes by."""
     inputs = inputs or {}
     for case, impls in inputs.items():
         for impl, kind in impls.items():

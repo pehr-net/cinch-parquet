@@ -1,0 +1,15 @@
+-- | Lists as long as a file says, on a stack that does not grow with them: data/list's `map` keeps
+-- a frame for each item, and a footer may name 100,000 columns or row groups.
+
+import data/list (reverse)
+
+export map-loop
+
+-- | `f` of each item, in order: built from the last to the first, then turned round.
+map-loop: forall a b. (a -> b) -> List a -> List b
+map-loop f xs = map-into f xs Nil
+
+map-into: forall a b. (a -> b) -> List a -> List b -> List b
+map-into f xs acc = case xs of
+  Nil -> reverse acc
+  Cons x rest -> map-into f rest (Cons (f x) acc)

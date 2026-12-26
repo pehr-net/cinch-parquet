@@ -1,0 +1,48 @@
+-- | cinch-parquet called from Rust and Python (cinch-ports' docs/callable.md): a Parquet file's
+-- bytes in, an Arrow IPC file's bytes out, which pyarrow and arrow-rs read. Each export is a
+-- thin wrapper over parquet/read and cinch-arrow's arrow/ipc.
+--
+-- The input is a byte string the caller lends (`input`, `len`), then `max-buffer`, the most
+-- bytes any one buffer of the table may have: exactly that when it is 0 or more, and
+-- parquet/read's `default-limit` when it is negative. The output goes into a buffer the caller
+-- lends (`out`, `cap`, route/lent). Each export returns `n`:
+--
+-- - `0 <= n <= cap`: the output is the `n` bytes written at `out`;
+-- - `n > cap`: nothing written, and the output is `n` bytes, so the caller calls again with at
+--   least that much room, which reads the file again;
+-- - `n < 0`: refused, `-n` saying why: 1 no footer this reader can use (not a Parquet file, an
+--   encrypted footer, or a schema that is no tree), 2 a column it does not read (corrupt data,
+--   a codec or encoding it lacks, or a buffer past `max-buffer`).
+--
+-- `refusal` gives the reason as text. Rust and Python see neither the buffer nor the
+-- second call: they get the bytes, or `Err` (Rust) or an exception (Python) with the code.
+
+import arrow/array (Table)
+import arrow/ipc (ipc-write)
+import data/bytes as bytes
+import data/string as string
+import parquet/read (default-limit, parse-file, read-parquet-limit)
+import route/lent (lent-at, lent-bytes, lent-out)
+
+-- | The table, or the code and the text of its refusal.
+read-table: Bytes -> I64 -> Result (I64, String) Table
+read-table file max-buffer = case parse-file file of
+  Err why -> Err (1, why)
+  Ok _ -> case read-parquet-limit (if max-buffer < 0 then default-limit else max-buffer) file of
+    Err why -> Err (2, why)
+    Ok table -> Ok table
+
+-- | The file's rows as an Arrow IPC file, a record batch for each row group.
+to-arrow-ipc: RawPtr U8 -> I64 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
+to-arrow-ipc input len max-buffer out cap = case read-table (lent-bytes input len) max-buffer of
+  Err (code, _) -> wrapping-sub-i64 0 code
+  Ok table -> lent-out (ipc-write table) (lent-at out) cap
+
+-- | Why the file is refused, as UTF-8 text; empty when it is read.
+refusal: RawPtr U8 -> I64 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
+refusal input len max-buffer out cap = case read-table (lent-bytes input len) max-buffer of
+  Err (_, why) -> lent-out (string/to-bytes why) (lent-at out) cap
+  Ok _ -> lent-out (bytes/new 0) (lent-at out) cap
+
+foreign export ccall "cpq_to_arrow_ipc" to-arrow-ipc: RawPtr U8 -> I64 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
+foreign export ccall "cpq_refusal" refusal: RawPtr U8 -> I64 -> I64 -> RawPtr U8 -> I64 -> [IO] I64

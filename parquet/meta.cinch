@@ -11,10 +11,10 @@
 -- which `parquet/schema` reads: the variant is the one field the union holds.
 
 import data/bytes as bytes
-import data/list (map)
 import data/option as option
 import data/string as string
 import parquet/bytes (le32-at, slice)
+import parquet/lists (map-loop)
 import parquet/thrift (cur-failed, cur-new, cur-pos, read-struct, TFCons, TFEnd, TFields, ThBin, ThInt, ThList, ThStruct, TVal, tvals-list)
 
 export Element (..), ColMeta (..), RowGroup (..), FileMeta (..), PageHeader (..)
@@ -132,7 +132,7 @@ elsewhere-of chunk =
 
 row-group: TVal -> RowGroup
 row-group v = case v of
-  ThStruct fs -> RowGroup { rg-rows = int-field fs 3 0, columns = map col-meta (list-field fs 1) }
+  ThStruct fs -> RowGroup { rg-rows = int-field fs 3 0, columns = map-loop col-meta (list-field fs 1) }
   _ -> RowGroup { rg-rows = 0, columns = Nil }
 
 key-value: TVal -> (String, String)
@@ -153,8 +153,8 @@ file-meta b =
       let fs = read-struct c in
       if cur-failed c then None
         else Some (FileMeta {
-          schema = map element (list-field fs 2), num-rows = int-field fs 3 0,
-          row-groups = map row-group (list-field fs 4), kv = map key-value (list-field fs 5) })
+          schema = map-loop element (list-field fs 2), num-rows = int-field fs 3 0,
+          row-groups = map-loop row-group (list-field fs 4), kv = map-loop key-value (list-field fs 5) })
 
 -- | The page header at `pos` of `b`, and where the page's data starts. The header read is the
 -- one the page's type calls for; a data or dictionary page without it does not decode.

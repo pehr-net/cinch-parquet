@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Write conformance/routes/: the files and the answers cinch-parquet.cinch's exports must give
+when they are called from Rust and Python (cinch-ports' README, m11).
+
+    python3 -I conformance/route_cases.py                      write conformance/routes/
+    python3 -I conformance/route_cases.py --judge PQIPC OUT    judge the tables, on the VM
+
+The files are conformance/malformed.py's, built byte by byte (it imports pyarrow, for the readings
+it judges): well-formed ones, with the values each column holds, and crafted ones, with the code the export
+refuses them by.
+
+A route case checks its answer by a hash, which says nothing of the values. So --judge runs PQIPC
+(pqipc.cinch) on each well-formed file, reads what it writes with pyarrow, and compares names,
+types and values with READ below, and the whole table with pyarrow's own reading of the file; a second
+run must write the same bytes. Only when every table is right does it write the lengths and
+hashes to OUT, to be kept as conformance/route-answers.json. A well-formed file with no answer
+there is left out of the cases."""
+import hashlib
+import importlib.util
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+HERE = pathlib.Path(__file__).parent
+ANSWERS = HERE / 'route-answers.json'
+spec = importlib.util.spec_from_file_location('malformed', HERE / 'malformed.py')
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+CASES = {name: (good, crafted) for name, _, _, good, crafted in m.CASES}
+
+FOOTER, COLUMN = 1, 2   # the codes, as cinch-parquet.cinch's header gives them
+
+
+def field(name, kind, values):
+    return {'name': name, 'type': kind, 'values': values}
+
+
+# name, file, and the table: a field for each column, its Arrow type as pyarrow writes it.
+READ = [
+    ('int32-dictionary', CASES['bit-packed-run-size'][0], [field('x', 'int32', [200] * 8)]),
+    ('int64-delta-optional', CASES['delta-varint-cut'][0], [field('x', 'int64', [0, 1, 2, 3, 4])]),
+    ('int64-snappy', CASES['claimed-page-size'][0], [field('x', 'int64', [7])]),
+    ('int32-all-null', CASES['claimed-levels'][0], [field('x', 'int32', [None] * 8)]),
+    ('double-plain', CASES['plain-count'][0], [field('x', 'double', [0.0])]),
+    ('binary-delta-length', CASES['delta-length-count'][0], [field('x', 'binary', [b'a', b'b', b'c'])]),
+    ('struct-of-two', CASES['sibling-count'][0],
+     [field('g', 'struct<x: int32 not null, y: int32 not null>', [{'x': i, 'y': i} for i in range(3)])]),
+]
+# Many small items, for a loop that keeps stack for each: an export runs on its caller's.
+MANY = 100_000
+READ += [
+    ('many-columns', m.wide(MANY), [field(f'c{i}', 'int32', []) for i in range(MANY)]),
+    ('many-row-groups', m.many(groups=MANY), [field('x', 'int32', [7] * MANY)]),
+]
+GOOD = CASES['row-count'][0]
+REFUSED = [
+    ('empty-input', b'', FOOTER),
+    ('not-parquet', b'PAR1 is not enough of a file PAR1', FOOTER),
+    ('cut-short', GOOD[:-9], FOOTER),
+    ('encrypted-footer', GOOD[:-4] + b'PARE', FOOTER),
+    ('schema-too-deep', m.nested_schema(200), FOOTER),
+    *[(name, CASES[name][1], COLUMN) for name in (
+        'bit-packed-run-size', 'repeated-run-negative', 'delta-varint-cut', 'delta-miniblock-size', 'plain-fixed-size',
+        'plain-count', 'v2-level-lengths', 'level-above-maximum', 'row-count', 'sibling-count',
+        'delta-length-count', 'claimed-values', 'claimed-levels', 'claimed-page-size', 'wide-nulls', 'text-byte')],
+]
+SMALL = 8   # bytes: less than the three INT32 of GOOD take
+
+
+def main():
+    out, cases = HERE / 'routes', []
+    out.mkdir(exist_ok=True)
+    for old in out.glob('*.parquet'):
+        old.unlink()
+
+    def add(name, data, args, export='to_arrow_ipc', source=None, **answer):
+        source = source or f'{name}.parquet'
+        (out / source).write_bytes(data)
+        cases.append({'name': name, 'export': export, 'args': [{'file': source}, *args], **answer})
+
+    def why(name, data, source, text):
+        add(name, data, [-1], 'refusal', source, output_len=len(text), output_sha256=hashlib.sha256(text).hexdigest())
+    answers = json.loads(ANSWERS.read_text())['answers'] if ANSWERS.exists() else {}
+    for name, data, _ in READ:
+        if name in answers:
+            add(name, data, [-1], **answers[name])
+    for name, data, code in REFUSED:
+        add(f'bad-{name}', data, [-1], error=code)
+    add('bad-past-limit', GOOD, [SMALL], error=COLUMN)
+    why('why-encrypted', GOOD[:-4] + b'PARE', 'bad-encrypted-footer.parquet', b'encrypted footer')
+    why('why-too-deep', m.nested_schema(200), 'bad-schema-too-deep.parquet', b'schema is not a tree')
+    why('why-text', CASES['text-byte'][1], 'bad-text-byte.parquet', b'x: text is not valid UTF-8')
+    why('why-nothing', CASES['claimed-page-size'][0], 'int64-snappy.parquet', b'')
+    why('why-nothing-of-many', m.wide(MANY), 'many-columns.parquet', b'')
+    about = "DO NOT CHANGE - Autogenerated by conformance/route_cases.py. Edit that instead."
+    (out / 'cases.json').write_text(json.dumps({'_': about, 'cases': cases}, indent=1) + '\n')
+
+
+
+def judge(pqipc, out):
+    import pyarrow as pa
+    import pyarrow.ipc
+    answers, wrong = {}, 0
+    with tempfile.TemporaryDirectory() as tmp:
+        given, written = pathlib.Path(tmp) / 'in.parquet', pathlib.Path(tmp) / 'out.arrow'
+        for name, data, fields in READ:
+            given.write_bytes(data)
+            written.unlink(missing_ok=True)
+            status = subprocess.run([pqipc, given, written], check=False).returncode
+            if status != 0:
+                print(f'WRONG {name}: pqipc exit {status}')
+                wrong += 1
+                continue
+            raw = written.read_bytes()
+            subprocess.run([pqipc, given, written], check=False)
+            if written.read_bytes() != raw:
+                print(f'WRONG {name}: two runs wrote different bytes')
+                wrong += 1
+                continue
+            table = pa.ipc.open_file(pa.BufferReader(raw)).read_all()
+            table.validate(full=True)
+            got = [field(f.name, str(f.type), table.column(i).to_pylist()) for i, f in enumerate(table.schema)]
+            if got == fields and m.RUNNER.table_text(table) == m.RUNNER.reference(given):
+                print(f'right {name}: {len(raw)} bytes')
+                answers[name] = {'output_len': len(raw), 'output_sha256': hashlib.sha256(raw).hexdigest()}
+            else:
+                print(f'WRONG {name}: {str(got)[:400]}, not {str(fields)[:400]}')
+                wrong += 1
+    if wrong:
+        return 1
+    about = 'DO NOT CHANGE - Autogenerated by conformance/route_cases.py --judge. Edit cinch-parquet.cinch or that instead.'
+    pathlib.Path(out).write_text(json.dumps({'_': about, 'answers': answers}, indent=1) + '\n')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(judge(*sys.argv[2:]) if sys.argv[1:2] == ['--judge'] else main())

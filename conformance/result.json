@@ -1,32 +1,36 @@
 {
  "suite": "Apache's parquet-testing files at dd09f3582, read and written, judged by pyarrow, or by the Rust parquet crate or the file's own documentation where pyarrow cannot; its ALP columns, by the same values in PLAIN beside them; crafted files, by the Parquet specification, those meant to be read by pyarrow too where it reads them",
- "passed": 444,
- "total": 444,
+ "passed": 498,
+ "total": 498,
  "date": "2026-12-25",
  "sections": {
   "read": {
    "passed": 84,
    "total": 84
   },
+  "chosen-columns": {
+   "passed": 46,
+   "total": 46
+  },
   "written": {
    "passed": 212,
    "total": 212
   },
   "crafted-refused": {
-   "passed": 42,
-   "total": 42
+   "passed": 46,
+   "total": 46
   },
   "crafted-read": {
    "passed": 17,
    "total": 17
   },
   "crafted-types": {
-   "passed": 26,
-   "total": 26
+   "passed": 28,
+   "total": 28
   },
   "crafted-limits": {
-   "passed": 8,
-   "total": 8
+   "passed": 10,
+   "total": 10
   },
   "suite-refused": {
    "passed": 15,
@@ -37,5 +41,5 @@
    "total": 40
   }
  },
- "port_commit": "c49243c17"
+ "port_commit": "3a5e31d83"
 }

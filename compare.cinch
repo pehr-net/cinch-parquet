@@ -8,17 +8,22 @@
 --
 -- Each file is read into memory once, before the rounds, and held once on each side
 -- (bench/routes.cinch); every library reads those bytes, and no timed call copies them.
--- Two workloads per file, each a call per library per round, timed by the runtime's
--- monotonic clock around that one call, so no library pays process start-up:
+-- Three workloads per file, each a call per library per round, timed around that one call by
+-- portbench's clocks (competitors/src/clocks.rs): the wall clock, the calling thread's CPU time
+-- and the whole process's. No library pays process start-up:
 --
---   read:NAME   the file read into an Arrow table, one record batch per row group. The
+--   read/NAME   the file read into an Arrow table, one record batch per row group. The
 --               answer adds, over every batch and top-level column, its length less its
---               nulls. pyarrow too, through `ParquetFile.read`, single-threaded.
---   pages:NAME  every page of every column chunk decompressed and nothing decoded
+--               nulls. pyarrow too, through `ParquetFile.read`, single-threaded, and then
+--               `Table.validate(full=True)`, so that every library checks text and offsets.
+--   quick/none  the uncompressed file with each library's quickest reading: pyarrow without that check.
+--               The other two have no quicker one.
+--   pages/NAME  every page of every column chunk decompressed and nothing decoded
 --               (bench/pages); the answer is the bytes the pages make. pyarrow has no
 --               page-level API, so only this library and the crate run it.
 --
--- Prints one line per workload, library and round: workload, library, nanoseconds, answer.
+-- Prints one line per workload, library and round: workload, library, wall, thread and process
+-- nanoseconds, the CPU the call started on and the one it ended on, and the answer.
 -- The rounds interleave the libraries and files, so a disturbance on the machine reaches all.
 --
 -- Exit status: 0 done; 2 a file could not be read; 3 pyarrow could not be imported; 64 a bad
@@ -26,18 +31,24 @@
 
 import arrow/array (ArrowArray, Batch)
 import bench/pages (decompress-file)
-import bench/routes (held-file, held-label, Hold, py-read, pyarrow-ready, rs-pages, rs-read, with-held)
+import bench/routes (held-file, held-label, Hold, py-read, py-read-checked, pyarrow-ready, rs-pages, rs-read, with-held)
 import data/list (foldr)
+import data/nat as nat
 import data/string as string
 import effect/process as process
 import parquet/load (slurp)
 import parquet/read (read-parquet)
 
-foreign import ccall "cinch_clock_monotonic_ns" now-ns: [IO] I64
+foreign import ccall "portbench_wall_ns" now-ns: [IO] I64
+foreign import ccall "portbench_thread_cpu_ns" thread-cpu-ns: [IO] I64
+foreign import ccall "portbench_process_cpu_ns" process-cpu-ns: [IO] I64
+foreign import ccall "portbench_cpu" cpu-now: [IO] I64
+foreign import ccall "portbench_rounds" rounds-from: I64 -> [IO] I64
 
--- | The rounds run: the first warms the caches and the libraries' code.
-rounds-wanted: Nat
-rounds-wanted = 21
+-- | The rounds run unless PORTBENCH_ROUNDS says otherwise: the first warms the caches and the
+-- libraries' code.
+rounds-default: I64
+rounds-default = 11
 
 failed: I64
 failed = wrapping-sub-i64 (wrapping-sub-i64 0 9223372036854775807) 1
@@ -61,15 +72,35 @@ one workload name h =
   if workload == "read" then
     (if name == "cinch-parquet" then cinch-read (held-file h)
       else if name == "parquet-rs" then rs-read h
+      else py-read-checked h)
+  else if workload == "quick" then
+    (if name == "cinch-parquet" then cinch-read (held-file h)
+      else if name == "parquet-rs" then rs-read h
       else py-read h)
   else (if name == "cinch-parquet" then decompress-file (held-file h) else rs-pages h)
 
+-- | One timed call. The CPU clocks are read outside the wall clock, so their own cost stays out
+-- of the wall time.
 timed: String -> String -> Hold -> [IO] Unit
 timed workload name h = do
+  c0 <- cpu-now
+  p0 <- process-cpu-ns
+  h0 <- thread-cpu-ns
   t0 <- now-ns
   s <- one workload name h
   t1 <- now-ns
-  say (foldr string/concat "" [workload, ":", held-label h, " ", name, " ", string/from-i64 (wrapping-sub-i64 t1 t0), " ", string/from-i64 s])
+  h1 <- thread-cpu-ns
+  p1 <- process-cpu-ns
+  c1 <- cpu-now
+  say (foldr string/concat "" [workload, "/", held-label h, " ", name, " ", string/from-i64 (wrapping-sub-i64 t1 t0),
+    " ", string/from-i64 (wrapping-sub-i64 h1 h0), " ", string/from-i64 (wrapping-sub-i64 p1 p0),
+    " ", string/from-i64 c0, " ", string/from-i64 c1, " ", string/from-i64 s])
+
+quick: Hold -> [IO] Unit
+quick h = do
+  _ <- timed "quick" "cinch-parquet" h
+  _ <- timed "quick" "parquet-rs" h
+  timed "quick" "pyarrow" h
 
 files: List Hold -> [IO] Unit
 files hs = case hs of
@@ -78,6 +109,7 @@ files hs = case hs of
     _ <- timed "read" "cinch-parquet" h
     _ <- timed "read" "parquet-rs" h
     _ <- timed "read" "pyarrow" h
+    _ <- if held-label h == "none" then quick h else ()
     _ <- timed "pages" "cinch-parquet" h
     _ <- timed "pages" "parquet-rs" h
     files rest
@@ -111,5 +143,6 @@ main = do
         None -> 2
         Some fs -> do
           ready <- pyarrow-ready ()
-          if ready then with-held fs (\hs -> rounds rounds-wanted hs) else 3
+          wanted <- rounds-from rounds-default
+          if ready then with-held fs (\hs -> rounds (if 0 <= wanted then nat/from-i64 wanted else 0) hs) else 3
     _ -> 64

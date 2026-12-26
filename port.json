@@ -9,6 +9,12 @@
   "bitcheck.cinch",
   "compare.cinch",
   "profile.cinch",
+  "cinch-parquet.cinch",
+  "pqipc.cinch",
+  "package.toml",
+  "docs/package-readme.md",
+  "LICENSE",
+  "NOTICE",
   "parquet",
   "proofs",
   "tests",
@@ -19,18 +25,29 @@
   "competitors/src",
   "routes/crates"
  ],
+ "exports": {
+  "module": "cinch-parquet.cinch",
+  "cases": "conformance/routes"
+ },
  "sources": {
   "cinch-arrow": {
    "ship": [
     "arrow/array.cinch",
     "arrow/buf.cinch",
+    "arrow/endian.cinch",
+    "arrow/ipc.cinch",
+    "arrow/metadata.cinch",
     "arrow/view.cinch"
+   ]
+  },
+  "cinch-flatbuffers": {
+   "ship": [
+    "flatbuffers"
    ]
   },
   "cinch-bindings": {
    "ship": [
-    "project",
-    "LICENSE"
+    "project"
    ]
   }
  },
@@ -117,9 +134,9 @@
  },
  "proofs": {
   "effects/pure-core": {
-   "claim": "no export of parquet/read, write or the nine modules they are made of has an effect in its type, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: the 10 prims of arrow/view and arrow/buf, each a load from a raw address that nothing here checks, and foreign/managed, which keeps a mapped file alive. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
+   "claim": "no export of parquet/read, write or the ten modules they are made of has an effect in its type, and the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: the 10 prims of arrow/view and arrow/buf, each a load from a raw address that nothing here checks, and foreign/managed, which keeps a mapped file alive. A store into a Bytes, the caller's included, shows in no type, so this says nothing of it",
    "entry": "pqwrite.cinch",
-   "surface": ["parquet/read.cinch", "parquet/write.cinch", "parquet/alp.cinch", "parquet/assemble.cinch", "parquet/bytes.cinch", "parquet/codec.cinch", "parquet/column.cinch", "parquet/meta.cinch", "parquet/rle.cinch", "parquet/schema.cinch", "parquet/thrift.cinch"],
+   "surface": ["parquet/read.cinch", "parquet/write.cinch", "parquet/alp.cinch", "parquet/assemble.cinch", "parquet/bytes.cinch", "parquet/codec.cinch", "parquet/column.cinch", "parquet/lists.cinch", "parquet/meta.cinch", "parquet/rle.cinch", "parquet/schema.cinch", "parquet/thrift.cinch"],
    "trusts": {
     "arrow/view.raw-u8": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
     "arrow/view.raw-le32": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
@@ -136,9 +153,9 @@
    "false": "proofs/false/effects-ambient"
   },
   "effects/capability-only": {
-   "claim": "no export of parquet/read, write or the nine modules they are made of does input or output, so none reaches a network, file, clock, environment or random source without a capability: the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: the 10 prims of arrow/view and arrow/buf, each a load from a raw address that nothing here checks, and foreign/managed, which keeps a mapped file alive",
+   "claim": "no export of parquet/read, write or the ten modules they are made of does input or output, so none reaches a network, file, clock, environment or random source without a capability: the source of every module they reach, the standard library apart, holds no foreign import and no axiom, and no prim or raw-layer import beyond those `trusts` names: the 10 prims of arrow/view and arrow/buf, each a load from a raw address that nothing here checks, and foreign/managed, which keeps a mapped file alive",
    "entry": "pqwrite.cinch",
-   "surface": ["parquet/read.cinch", "parquet/write.cinch", "parquet/alp.cinch", "parquet/assemble.cinch", "parquet/bytes.cinch", "parquet/codec.cinch", "parquet/column.cinch", "parquet/meta.cinch", "parquet/rle.cinch", "parquet/schema.cinch", "parquet/thrift.cinch"],
+   "surface": ["parquet/read.cinch", "parquet/write.cinch", "parquet/alp.cinch", "parquet/assemble.cinch", "parquet/bytes.cinch", "parquet/codec.cinch", "parquet/column.cinch", "parquet/lists.cinch", "parquet/meta.cinch", "parquet/rle.cinch", "parquet/schema.cinch", "parquet/thrift.cinch"],
    "trusts": {
     "arrow/view.raw-u8": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
     "arrow/view.raw-le32": "loads from a mapped file by address, which no Bytes function can; the bounds are cinch-arrow's to show, not this port's",
@@ -155,9 +172,9 @@
    "false": "proofs/false/effects-ambient"
   },
   "effects/foreign-listed": {
-   "claim": "parquet/read, write and the nine modules they are made of reach no C symbol, by a foreign import or from a prim; what the standard library calls is the compiler's",
+   "claim": "parquet/read, write and the ten modules they are made of reach no C symbol, by a foreign import or from a prim; what the standard library calls is the compiler's",
    "entry": "pqwrite.cinch",
-   "surface": ["parquet/read.cinch", "parquet/write.cinch", "parquet/alp.cinch", "parquet/assemble.cinch", "parquet/bytes.cinch", "parquet/codec.cinch", "parquet/column.cinch", "parquet/meta.cinch", "parquet/rle.cinch", "parquet/schema.cinch", "parquet/thrift.cinch"],
+   "surface": ["parquet/read.cinch", "parquet/write.cinch", "parquet/alp.cinch", "parquet/assemble.cinch", "parquet/bytes.cinch", "parquet/codec.cinch", "parquet/column.cinch", "parquet/lists.cinch", "parquet/meta.cinch", "parquet/rle.cinch", "parquet/schema.cinch", "parquet/thrift.cinch"],
    "foreign": [],
    "false": "proofs/false/effects-foreign"
   },
@@ -207,6 +224,17 @@
  "benches": {"compare": {
   "subject": "read a Parquet file of 1,000,000 rows and six column types, per compression codec",
   "cases": {
+   "read/none": "read the uncompressed file into Arrow",
+   "read/snappy": "read the snappy-compressed file into Arrow",
+   "read/zstd": "read the zstd-compressed file into Arrow",
+   "read/gzip": "read the gzip-compressed file of 16,384 rows into Arrow",
+   "read/lz4": "read the lz4-compressed file into Arrow",
+   "quick/none": "read the uncompressed file into Arrow, pyarrow without its full check",
+   "pages/none": "decompress every page of the uncompressed file, decoding nothing",
+   "pages/snappy": "decompress every page of the snappy-compressed file, decoding nothing",
+   "pages/zstd": "decompress every page of the zstd-compressed file, decoding nothing",
+   "pages/gzip": "decompress every page of the gzip-compressed file of 16,384 rows, decoding nothing",
+   "pages/lz4": "decompress every page of the lz4-compressed file, decoding nothing",
    "read:none": "read the uncompressed file into Arrow",
    "read:snappy": "read the snappy-compressed file into Arrow",
    "read:zstd": "read the zstd-compressed file into Arrow",
